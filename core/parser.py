@@ -11,7 +11,7 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
-from .validator import validasi_ekspresi, validasi_pendekatan
+from .validator import ganti_koma_desimal, validasi_ekspresi, validasi_pendekatan
 
 # Mendukung '^' sebagai pangkat dan perkalian implisit seperti '2x' atau '3sin(x)'
 _TRANSFORMASI = standard_transformations + (
@@ -34,9 +34,7 @@ _GLOBAL_DICT_AMAN = {
 
 _SUPERSKRIP_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
 
-_POLA_FUNGSI_STANDAR = (
-    "sin|cos|tan|cot|sec|csc|asin|acos|atan|sqrt|abs|exp|ln|log"
-)
+_POLA_FUNGSI_STANDAR = "sin|cos|tan|cot|sec|csc|sqrt|abs"
 
 
 def _konversi_superskrip(teks: str) -> str:
@@ -69,14 +67,14 @@ def _normalisasi_teks(teks: str, variabel: Optional[str] = None) -> str:
     hasil = hasil.replace("√(", "sqrt(")
     hasil = re.sub(r"√\s*([a-zA-Z0-9]+)", r"sqrt(\1)", hasil)
 
-    # Desimal koma Indonesia (contoh: 0,5 -> 0.5)
-    hasil = re.sub(r"(?<=\d),(?=\d)", ".", hasil)
+    # Desimal koma Indonesia (tanpa merusak koma pemisah argumen nroot)
+    hasil = ganti_koma_desimal(hasil)
 
     # Seragamkan ke huruf kecil supaya COS(4X)/SIN(2X) sama dengan cos(4x)/sin(2x)
     hasil = hasil.lower()
 
-    # Alias kata untuk tak hingga
-    hasil = re.sub(r"\btak\s+hingga\b", "oo", hasil)
+    # Alias kata untuk tak hingga (dengan atau tanpa spasi)
+    hasil = re.sub(r"\btak\s*hingga\b", "oo", hasil)
     hasil = re.sub(r"\binfinity\b", "oo", hasil)
     hasil = re.sub(r"\binf\b", "oo", hasil)
 
@@ -85,9 +83,6 @@ def _normalisasi_teks(teks: str, variabel: Optional[str] = None) -> str:
     hasil = re.sub(r"(?<![a-z])tg(?![a-z])", "tan", hasil)
     hasil = re.sub(r"(?<![a-z])ctg(?![a-z])", "cot", hasil)
     hasil = re.sub(r"(?<![a-z])cosec(?![a-z])", "csc", hasil)
-    hasil = re.sub(r"(?<![a-z])arcsin(?![a-z])", "asin", hasil)
-    hasil = re.sub(r"(?<![a-z])arccos(?![a-z])", "acos", hasil)
-    hasil = re.sub(r"(?<![a-z])arctan(?![a-z])", "atan", hasil)
 
     if variabel:
         var_kecil = variabel.strip().lower()
@@ -144,6 +139,21 @@ def _ubah_pangkat_trigonometri(teks: str) -> str:
     return teks
 
 
+def _cbrt_real(rad: sp.Expr) -> sp.Expr:
+    """Akar pangkat tiga real, termasuk untuk bilangan negatif."""
+    return sp.real_root(rad, 3)
+
+
+def _nroot_real(rad: sp.Expr, derajat: sp.Expr) -> sp.Expr:
+    """Akar ke-n: akar real untuk derajat ganjil positif, pangkat biasa selain itu."""
+    try:
+        if derajat.is_Integer and derajat.is_odd and derajat > 0:
+            return sp.real_root(rad, int(derajat))
+    except Exception:
+        pass
+    return sp.Pow(rad, sp.S.One / derajat)
+
+
 def _buat_local_dict(variabel: str) -> Dict[str, object]:
     """Menyediakan kamus simbol dan fungsi yang aman untuk parse_expr."""
     var_kecil = variabel.strip().lower()
@@ -156,16 +166,11 @@ def _buat_local_dict(variabel: str) -> Dict[str, object]:
         "cot": sp.cot,
         "sec": sp.sec,
         "csc": sp.csc,
-        "asin": sp.asin,
-        "acos": sp.acos,
-        "atan": sp.atan,
         "sqrt": sp.sqrt,
+        "cbrt": _cbrt_real,
+        "nroot": _nroot_real,
         "abs": sp.Abs,
-        "exp": sp.exp,
-        "ln": sp.log,
-        "log": sp.log,
         "pi": sp.pi,
-        "e": sp.E,
         "oo": sp.oo,
     }
 
@@ -255,7 +260,7 @@ def parse_ekspresi(teks: str, variabel: str = "x") -> Tuple[sp.Expr, sp.Symbol]:
     if ekspresi.has(sp.zoo):
         raise ValueError(
             "Ekspresi mengandung pembagian dengan nol atau nilai tak terdefinisi "
-            "(contoh: 1/0, tan(π/2), atau log(0)). Periksa kembali input."
+            "(contoh: 1/0 atau tan(π/2)). Periksa kembali input."
         )
     if ekspresi.has(sp.nan):
         raise ValueError(
@@ -307,7 +312,6 @@ def parse_nilai_pendekatan(nilai: str, mode: str = "trigonometri") -> sp.Expr:
 
     local_dict = {
         "pi": sp.pi,
-        "e": sp.E,
         "sqrt": sp.sqrt,
         "oo": sp.oo,
     }

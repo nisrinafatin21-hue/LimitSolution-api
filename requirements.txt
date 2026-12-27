@@ -1,2 +1,2 @@
-Flask
-SymPy
+Flask==3.0.2
+SymPy==1.14.0

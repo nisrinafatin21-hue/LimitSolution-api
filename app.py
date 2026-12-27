@@ -20,6 +20,7 @@ from data import (
 )
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
 
 # Urutan variabel di dropdown, difilter otomatis sesuai aturan core.validator
 _KANDIDAT_VARIABEL = ("x", "y", "z", "t", "n", "u", "h", "a")
@@ -39,6 +40,27 @@ def index():
     )
 
 
+def _teks_payload(payload: Dict[str, Any], kunci: str, default: str = "") -> str:
+    """Mengambil nilai string dari payload JSON tanpa mengubah null menjadi 'None'."""
+    nilai = payload.get(kunci, default)
+    if nilai is None:
+        return default
+    return str(nilai).strip()
+
+
+@app.errorhandler(413)
+def permintaan_terlalu_besar(_error):
+    return (
+        jsonify(
+            {
+                "berhasil": False,
+                "error": "Ukuran permintaan terlalu besar.",
+            }
+        ),
+        413,
+    )
+
+
 @app.route("/api/contoh", methods=["GET"])
 def api_contoh():
     """Mengembalikan daftar contoh soal dalam format JSON."""
@@ -52,12 +74,12 @@ def api_solve():
     raw_payload = request.get_json(silent=True)
     payload: Dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
 
-    jenis = str(payload.get("jenis", "tak_hingga")).strip().lower()
-    ekspresi = str(payload.get("ekspresi", "")).strip()
-    variabel = str(payload.get("variabel", "x")).strip() or "x"
+    jenis = (_teks_payload(payload, "jenis", "tak_hingga") or "tak_hingga").lower()
+    ekspresi = _teks_payload(payload, "ekspresi", "")
+    variabel = _teks_payload(payload, "variabel", "x") or "x"
 
     default_titik = "oo" if jenis == "tak_hingga" else "0"
-    titik = str(payload.get("titik", default_titik)).strip()
+    titik = _teks_payload(payload, "titik", default_titik)
 
     if not ekspresi:
         return (
@@ -81,19 +103,7 @@ def api_solve():
             400,
         )
 
-    if jenis == "tak_hingga":
-        hasil = selesaikan_limit_tak_hingga(
-            ekspresi,
-            titik_str=titik,
-            variabel_str=variabel,
-        )
-    elif jenis == "trigonometri":
-        hasil = selesaikan_limit_trigonometri(
-            ekspresi,
-            titik_str=titik,
-            variabel_str=variabel,
-        )
-    else:
+    if jenis not in ("tak_hingga", "trigonometri"):
         return (
             jsonify(
                 {
@@ -104,9 +114,42 @@ def api_solve():
             400,
         )
 
+    try:
+        if jenis == "tak_hingga":
+            hasil = selesaikan_limit_tak_hingga(
+                ekspresi,
+                titik_str=titik,
+                variabel_str=variabel,
+            )
+        else:
+            hasil = selesaikan_limit_trigonometri(
+                ekspresi,
+                titik_str=titik,
+                variabel_str=variabel,
+            )
+    except Exception:
+        app.logger.exception("Kesalahan tak terduga saat menyelesaikan limit")
+        return (
+            jsonify(
+                {
+                    "berhasil": False,
+                    "error": "Terjadi kesalahan internal saat menghitung limit.",
+                }
+            ),
+            500,
+        )
+
     status_code = 200 if hasil.get("berhasil") else 400
     return jsonify(hasil), status_code
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="127.0.0.1", port=5000)
+    import os
+
+    debug_aktif = os.environ.get("FLASK_DEBUG", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    app.run(debug=debug_aktif, host="127.0.0.1", port=5000)

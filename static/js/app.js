@@ -20,7 +20,7 @@
 
   const FUNGSI_DIDUKUNG = new Set([
     "sin", "cos", "tan", "cot", "sec", "csc",
-    "asin", "acos", "atan", "ln", "log", "exp", "abs", "sqrt",
+    "abs", "sqrt", "cbrt", "nroot",
   ]);
 
   /* =========================================================
@@ -39,8 +39,6 @@
       { title: "Tangen: tan(□)", html: "tan<small>□</small>", act: "fn", fn: "tan" },
       { title: "Sinus kuadrat: sin²(□)", html: "sin²<small>□</small>", act: "trigpow", fn: "sin", power: "2" },
       { title: "Kosinus kuadrat: cos²(□)", html: "cos²<small>□</small>", act: "trigpow", fn: "cos", power: "2" },
-      { title: "Eksponensial: e^□", html: "<em>e</em><sup>□</sup>", act: "tpl", tpl: "exp" },
-      { title: "Logaritma natural: ln(□)", html: "ln<small>□</small>", act: "fn", fn: "ln" },
       { title: "Nilai mutlak: |□|", html: "|□|", act: "tpl", tpl: "abs" },
       { title: "Tanda kurung: (□)", html: "(□)", act: "tpl", tpl: "paren" },
       { title: "Konstanta π", html: "π", act: "text", val: "pi" },
@@ -99,13 +97,9 @@
       { title: "Sinus kuadrat: sin²(□)", html: "sin²", act: "trigpow", fn: "sin", power: "2" },
       { title: "Kosinus kuadrat: cos²(□)", html: "cos²", act: "trigpow", fn: "cos", power: "2" },
       { title: "Tangen kuadrat: tan²(□)", html: "tan²", act: "trigpow", fn: "tan", power: "2" },
-      { title: "Arcsin: asin(□)", html: "asin", act: "fn", fn: "asin" },
-      { title: "Arccos: acos(□)", html: "acos", act: "fn", fn: "acos" },
-      { title: "Arctan: atan(□)", html: "atan", act: "fn", fn: "atan" },
     ],
     konstanta: [
       { title: "Konstanta π (pi)", html: "π", act: "text", val: "pi" },
-      { title: "Bilangan Euler (e)", html: "<em>e</em>", act: "text", val: "e" },
       { title: "Tak hingga positif (+∞)", html: "+∞", act: "limit", val: "oo" },
       { title: "Tak hingga negatif (−∞)", html: "−∞", act: "limit", val: "-oo" },
       { title: "Sudut π/6", html: '<span class="pb-frac"><span>π</span><span class="pb-bar"></span><span>6</span></span>', act: "text", val: "pi/6" },
@@ -117,9 +111,6 @@
       { title: "1/2", html: '<span class="pb-frac"><span>1</span><span class="pb-bar"></span><span>2</span></span>', act: "text", val: "1/2" },
     ],
     lainnya: [
-      { title: "Logaritma natural: ln(□)", html: "ln", act: "fn", fn: "ln" },
-      { title: "Logaritma basis 10: log₁₀(□)", html: "log₁₀", act: "fn", fn: "log10" },
-      { title: "Eksponensial: e^□", html: "<em>e</em><sup>□</sup>", act: "tpl", tpl: "exp" },
       { title: "Template cepat: 1 − cos(□)", html: "1−cos", act: "snippet", kind: "one_minus_cos" },
       { title: "Template cepat: sin(□)/□", html: '<span class="pb-frac"><span>sin □</span><span class="pb-bar"></span><span>□</span></span>', act: "snippet", kind: "sin_over_x" },
       { title: "Template cepat: (1 − cos □)/□²", html: '<span class="pb-frac"><span>1−cos</span><span class="pb-bar"></span><span>x²</span></span>', act: "snippet", kind: "trig_half_angle" },
@@ -189,14 +180,16 @@
     let currentMode = "math"; // "math" | "natural"
     let activeSlotKey = null;
     let lastCaret = { slotKey: null, start: 0, end: 0 };
-    let rootNodes = [];
-    let undoStack = [];
-    let slotOrder = [];
-    let slotRegistry = {};
+  let rootNodes = [];
+  let undoStack = [];
+  let slotOrder = [];
+  let slotRegistry = {};
 
-    let hasilTerakhir = null;
-    let modeBertahap = false;
-    let jumlahTampil = 0;
+  let hasilTerakhir = null;
+  let modeBertahap = false;
+  let jumlahTampil = 0;
+  let idPermintaan = 0;
+  let pengendaliPermintaan = null;
 
     function uid(prefix = "n") {
       return `${prefix}_${nextId++}`;
@@ -238,6 +231,8 @@
         titik: el.titik.value,
         variabel: el.variabel.value,
         activeSlotKey,
+        currentMode,
+        nlInput: el.nlInput.value,
       });
     }
 
@@ -254,8 +249,17 @@
       el.titik.value = snap.titik;
       el.variabel.value = snap.variabel;
       activeSlotKey = snap.activeSlotKey;
+      currentMode = snap.currentMode || "math";
+      el.nlInput.value = snap.nlInput || "";
+      el.mathStage.hidden = currentMode === "natural";
+      el.nlInput.hidden = currentMode !== "natural";
+      el.modeNatural.classList.toggle("is-active", currentMode === "natural");
+      el.modeNatural.setAttribute("aria-selected", String(currentMode === "natural"));
+      el.modeMath.classList.toggle("is-active", currentMode === "math");
+      el.modeMath.setAttribute("aria-selected", String(currentMode === "math"));
       if (el.btnUndo) el.btnUndo.hidden = undoStack.length === 0;
       renderEditor(activeSlotKey);
+      if (currentMode === "natural") el.nlInput.focus();
       updatePreview();
     }
 
@@ -268,12 +272,16 @@
           const n = serializeSeq(node.num).trim();
           const d = serializeSeq(node.den).trim();
           if (!n && !d) continue;
-          parts.push(`((${n})/(${d}))`);
+          if (!d) parts.push(`(${n})`);
+          else if (!n) parts.push(`(1/(${d}))`);
+          else parts.push(`((${n})/(${d}))`);
         } else if (node.type === "pow") {
           const b = serializeSeq(node.base).trim();
           const e = serializeSeq(node.exp).trim();
           if (!b && !e) continue;
-          parts.push(`((${b})^(${e}))`);
+          if (!b) continue;
+          if (!e) parts.push(`(${b})`);
+          else parts.push(`((${b})^(${e}))`);
         } else if (node.type === "sup") {
           const e = serializeSeq(node.exp).trim();
           if (!e) continue;
@@ -285,23 +293,68 @@
           }
           parts.push(`^(${e})`);
         } else if (node.type === "sqrt") {
-          parts.push(`sqrt(${serializeSeq(node.rad).trim()})`);
+          const rad = serializeSeq(node.rad).trim();
+          if (rad) parts.push(`sqrt(${rad})`);
         } else if (node.type === "cbrt") {
-          parts.push(`((${serializeSeq(node.rad).trim()})^(1/3))`);
+          const rad = serializeSeq(node.rad).trim();
+          if (rad) parts.push(`cbrt(${rad})`);
         } else if (node.type === "nroot") {
-          parts.push(`((${serializeSeq(node.rad).trim()})^(1/(${serializeSeq(node.deg).trim()})))`);
+          const rad = serializeSeq(node.rad).trim();
+          const deg = serializeSeq(node.deg).trim();
+          if (rad && deg) parts.push(`nroot(${rad}, ${deg})`);
         } else if (node.type === "func") {
           const a = serializeSeq(node.arg).trim();
-          parts.push(node.name === "log10" ? `log(${a}, 10)` : `${node.name}(${a})`);
+          if (!a) continue;
+          parts.push(`${node.name}(${a})`);
         } else if (node.type === "trigpow") {
-          parts.push(`${node.fn}^${node.power}(${serializeSeq(node.arg).trim()})`);
+          const a = serializeSeq(node.arg).trim();
+          if (a) parts.push(`${node.fn}^${node.power}(${a})`);
         } else if (node.type === "abs") {
-          parts.push(`abs(${serializeSeq(node.inner).trim()})`);
+          const inner = serializeSeq(node.inner).trim();
+          if (inner) parts.push(`abs(${inner})`);
         } else if (node.type === "paren") {
-          parts.push(`(${serializeSeq(node.inner).trim()})`);
+          const inner = serializeSeq(node.inner).trim();
+          if (inner) parts.push(`(${inner})`);
         }
       }
       return parts.join("");
+    }
+
+    function periksaTemplateTidakLengkap(seq) {
+      const kosong = (s) => serializeSeq(s).trim() === "";
+      for (const node of seq) {
+        if (node.type === "text") continue;
+        if (node.type === "frac") {
+          if (kosong(node.num) || kosong(node.den)) return "Pecahan harus memiliki pembilang dan penyebut.";
+          const pesan = periksaTemplateTidakLengkap(node.num) || periksaTemplateTidakLengkap(node.den);
+          if (pesan) return pesan;
+        } else if (node.type === "pow") {
+          if (kosong(node.base) || kosong(node.exp)) return "Pangkat harus memiliki basis dan eksponen.";
+          const pesan = periksaTemplateTidakLengkap(node.base) || periksaTemplateTidakLengkap(node.exp);
+          if (pesan) return pesan;
+        } else if (node.type === "sup") {
+          if (kosong(node.exp)) return "Eksponen belum diisi.";
+          const pesan = periksaTemplateTidakLengkap(node.exp);
+          if (pesan) return pesan;
+        } else if (node.type === "sqrt" || node.type === "cbrt") {
+          if (kosong(node.rad)) return "Isi di dalam akar belum diisi.";
+          const pesan = periksaTemplateTidakLengkap(node.rad);
+          if (pesan) return pesan;
+        } else if (node.type === "nroot") {
+          if (kosong(node.deg) || kosong(node.rad)) return "Akar ke-n harus memiliki derajat dan bilangan di dalam akar.";
+          const pesan = periksaTemplateTidakLengkap(node.deg) || periksaTemplateTidakLengkap(node.rad);
+          if (pesan) return pesan;
+        } else if (node.type === "func" || node.type === "trigpow") {
+          if (kosong(node.arg)) return "Argumen fungsi belum diisi.";
+          const pesan = periksaTemplateTidakLengkap(node.arg);
+          if (pesan) return pesan;
+        } else if (node.type === "abs" || node.type === "paren") {
+          if (kosong(node.inner)) return "Isi di dalam tanda kurung belum diisi.";
+          const pesan = periksaTemplateTidakLengkap(node.inner);
+          if (pesan) return pesan;
+        }
+      }
+      return "";
     }
 
     function stripOuterParens(s) {
@@ -335,6 +388,25 @@
       return -1;
     }
 
+    function isAtomPembagi(s) {
+      const t = s.trim();
+      if (!t) return false;
+      let depth = 0;
+      for (let i = 0; i < t.length; i++) {
+        const c = t[i];
+        if (c === "(") depth++;
+        else if (c === ")") {
+          depth--;
+          if (depth < 0) return false;
+        } else if (depth === 0) {
+          if (/[+\-*/,]/.test(c) || /\s/.test(c)) return false;
+        }
+      }
+      if (depth !== 0) return false;
+      if (/^\d+(?:\.\d+)?[a-zA-Z]/.test(t)) return false;
+      return true;
+    }
+
     function splitTopLevelDiv(s) {
       let depth = 0;
       const idxList = [];
@@ -347,14 +419,64 @@
         const cut = idxList[0];
         const left = s.slice(0, cut).trim();
         const right = s.slice(cut + 1).trim();
-        if (left && right) return [left, right];
+        if (left && right && isAtomPembagi(right)) return [left, right];
       }
       return null;
+    }
+
+    function splitTopLevelComma(s) {
+      let depth = 0;
+      for (let i = 0; i < s.length; i++) {
+        if (s[i] === "(") depth++;
+        else if (s[i] === ")") depth--;
+        else if (s[i] === "," && depth === 0) {
+          const left = s.slice(0, i).trim();
+          const right = s.slice(i + 1).trim();
+          if (left && right) return [left, right];
+        }
+      }
+      return null;
+    }
+
+    function splitTopLevelAdditive(s) {
+      const parts = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === "(") depth++;
+        else if (c === ")") depth--;
+        else if (depth === 0 && (c === "+" || c === "-")) {
+          const before = s.slice(0, i).trimEnd();
+          const prevChar = before ? before[before.length - 1] : "";
+          if (i === 0 || /[+\-*/^(]/.test(prevChar)) continue;
+          if (/[eE]$/.test(prevChar) && /\d$/.test(before.slice(0, -1))) continue;
+          parts.push(s.slice(start, i));
+          parts.push(c);
+          start = i + 1;
+        }
+      }
+      if (parts.length === 0) return [s];
+      parts.push(s.slice(start));
+      return parts;
     }
 
     function parseTextToSeq(raw) {
       const s = stripOuterParens(raw || "");
       if (!s) return mkSeq("");
+
+      const addParts = splitTopLevelAdditive(s);
+      if (addParts.length > 1) {
+        const nodes = [];
+        for (const part of addParts) {
+          if (part === "+" || part === "-") {
+            nodes.push(mkText(` ${part} `));
+          } else if (part.trim()) {
+            nodes.push(...parseTextToSeq(part));
+          }
+        }
+        return normalizeSeq(nodes);
+      }
 
       const div = splitTopLevelDiv(s);
       if (div) {
@@ -410,6 +532,20 @@
             const inner = s.slice(openI + 1, closeI);
             if (fn === "sqrt") {
               nodes.push({ id: uid("sq"), type: "sqrt", rad: parseTextToSeq(inner) });
+            } else if (fn === "cbrt") {
+              nodes.push({ id: uid("cb"), type: "cbrt", rad: parseTextToSeq(inner) });
+            } else if (fn === "nroot") {
+              const bagian = splitTopLevelComma(inner);
+              if (bagian) {
+                nodes.push({
+                  id: uid("nr"),
+                  type: "nroot",
+                  rad: parseTextToSeq(bagian[0]),
+                  deg: parseTextToSeq(bagian[1]),
+                });
+              } else {
+                nodes.push({ id: uid("fn"), type: "func", name: fn, arg: parseTextToSeq(inner) });
+              }
             } else if (fn === "abs") {
               nodes.push({ id: uid("ab"), type: "abs", inner: parseTextToSeq(inner) });
             } else {
@@ -478,8 +614,10 @@
 
     function formatTitikCantik(titikStr) {
       const t = normTitik(titikStr);
-      if (t === "oo" || t === "+oo" || t === "inf" || t === "+inf") return "∞";
-      if (t === "-oo" || t === "-inf") return "-∞";
+      if (["oo", "+oo", "inf", "+inf", "∞", "+∞", "takhingga", "+takhingga", "infinity", "+infinity"].includes(t)) {
+        return "∞";
+      }
+      if (["-oo", "-inf", "-∞", "-takhingga", "-infinity"].includes(t)) return "-∞";
       return (titikStr || "").trim().replace(/\bpi\b/gi, "π");
     }
 
@@ -504,7 +642,7 @@
       }
       if (el.liveModeBadge) {
         const isInf = jenis === "tak_hingga";
-        el.liveModeBadge.textContent = isInf ? "Limit Tak Hingga" : "Limit Trigonometri";
+        el.liveModeBadge.textContent = isInf ? "Limit Tak Hingga" : "Limit Hingga & Trigonometri";
         el.liveModeBadge.classList.toggle("is-inf", isInf);
       }
     }
@@ -564,6 +702,8 @@
           inp.addEventListener("keyup", () => {
             lastCaret = { slotKey, start: inp.selectionStart ?? inp.value.length, end: inp.selectionEnd ?? inp.value.length };
           });
+
+          inp.addEventListener("beforeinput", () => pushUndo());
 
           inp.addEventListener("input", () => {
             node.value = inp.value;
@@ -719,7 +859,7 @@
       } else if (node.type === "func") {
         const lbl = document.createElement("span");
         lbl.className = "m-fn-name";
-        lbl.innerHTML = node.name === "log10" ? "log<sub>10</sub>" : node.name;
+        lbl.textContent = node.name;
         const pL = document.createElement("span");
         pL.className = "m-paren-ch";
         pL.textContent = "(";
@@ -876,6 +1016,7 @@
     }
 
     function insertIntoNaturalInput(teks) {
+      pushUndo();
       const start = el.nlInput.selectionStart ?? el.nlInput.value.length;
       const end = el.nlInput.selectionEnd ?? el.nlInput.value.length;
       const sebelum = el.nlInput.value.slice(0, start);
@@ -929,16 +1070,15 @@
           frac: "()/()",
           pow: "()^()",
           sqrt: "sqrt()",
-          cbrt: "()^(1/3)",
-          nroot: "()^(1/())",
-          exp: "e^()",
+          cbrt: "cbrt()",
+          nroot: "nroot(, )",
           abs: "abs()",
           paren: "()",
         };
         if (btnDef.act === "tpl") {
           insertIntoNaturalInput(mapTpl[btnDef.tpl] || "");
         } else if (btnDef.act === "fn") {
-          insertIntoNaturalInput(btnDef.fn === "log10" ? "log(, 10)" : `${btnDef.fn}()`);
+          insertIntoNaturalInput(`${btnDef.fn}()`);
         } else if (btnDef.act === "trigpow") {
           insertIntoNaturalInput(`${btnDef.fn}^${btnDef.power}()`);
         } else if (btnDef.act === "powconst") {
@@ -997,10 +1137,6 @@
           const degSeq = mkSeq("");
           const radSeq = mkSeq("");
           insertTemplateAtActive({ id: uid("nr"), type: "nroot", deg: degSeq, rad: radSeq }, degSeq[0].id);
-        } else if (btnDef.tpl === "exp") {
-          const baseSeq = mkSeq("e");
-          const expSeq = mkSeq("");
-          insertTemplateAtActive({ id: uid("pw"), type: "pow", base: baseSeq, exp: expSeq }, expSeq[0].id);
         } else if (btnDef.tpl === "abs") {
           const innerSeq = mkSeq("");
           insertTemplateAtActive({ id: uid("ab"), type: "abs", inner: innerSeq }, innerSeq[0].id);
@@ -1261,7 +1397,15 @@
     function bacaRiwayat() {
       try {
         const d = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-        return Array.isArray(d) ? d : [];
+        if (!Array.isArray(d)) return [];
+        return d.filter(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            typeof item.ekspresi === "string" &&
+            typeof item.titik === "string" &&
+            typeof item.variabel === "string"
+        );
       } catch (_e) {
         return [];
       }
@@ -1302,8 +1446,19 @@
       el.historyPod.hidden = false;
     }
 
+    function batalkanPermintaanAktif() {
+      idPermintaan++;
+      if (pengendaliPermintaan) {
+        pengendaliPermintaan.abort();
+        pengendaliPermintaan = null;
+      }
+      setLoading(false);
+      if (hasilTerakhir && el.resultContent) el.resultContent.hidden = false;
+    }
+
     async function hitungLimit(scrollKeHasil = false) {
       sembunyikanError();
+      batalkanPermintaanAktif();
       const cur = getCurrentExpressionAndPoint();
 
       if (cur.fromNatural) {
@@ -1316,9 +1471,16 @@
       const jenis = tentukanJenisLimit(cur.titik);
       el.jenis.value = jenis;
 
-      if (!cur.ekspresi || cur.ekspresi === "(()/())" || cur.ekspresi === "(())") {
+      if (!cur.ekspresi) {
         tampilkanError("Isi ekspresi fungsi terlebih dahulu (atau klik salah satu contoh soal di bawah).");
         return;
+      }
+      if (currentMode === "math") {
+        const pesanTemplate = periksaTemplateTidakLengkap(rootNodes);
+        if (pesanTemplate) {
+          tampilkanError(pesanTemplate);
+          return;
+        }
       }
       if (!cur.titik) {
         tampilkanError("Nilai pendekatan limit belum diisi (contoh: 0, pi/4, oo, -oo).");
@@ -1328,12 +1490,17 @@
 
       const payload = { jenis, ekspresi: cur.ekspresi, titik: cur.titik, variabel: cur.variabel };
 
+      const idSaatIni = ++idPermintaan;
+      const pengendali = new AbortController();
+      pengendaliPermintaan = pengendali;
+
       setLoading(true);
       try {
         const resp = await fetch("/api/solve", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal: pengendali.signal,
         });
 
         let data = {};
@@ -1343,8 +1510,12 @@
           throw new Error("Respons server tidak valid.");
         }
 
+        if (idSaatIni !== idPermintaan) return;
+
         if (!resp.ok || !data.berhasil) {
-          tampilkanError(data.error || "Terjadi kesalahan saat menghitung limit.");
+          tampilkanError(
+            data.error || `Terjadi kesalahan saat menghitung limit (HTTP ${resp.status}).`
+          );
           if (hasilTerakhir && el.resultContent) el.resultContent.hidden = false;
           return;
         }
@@ -1354,11 +1525,20 @@
         if (scrollKeHasil && el.resultsArea) {
           el.resultsArea.scrollIntoView({ behavior: "smooth", block: "start" });
         }
-      } catch (_err) {
-        tampilkanError("Tidak dapat terhubung ke server Flask. Pastikan 'python app.py' sedang berjalan di terminal.");
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (idSaatIni !== idPermintaan) return;
+        const pesan =
+          err && err.message === "Respons server tidak valid."
+            ? err.message
+            : "Tidak dapat terhubung ke server Flask. Pastikan 'python app.py' sedang berjalan di terminal.";
+        tampilkanError(pesan);
         if (hasilTerakhir && el.resultContent) el.resultContent.hidden = false;
       } finally {
-        setLoading(false);
+        if (idSaatIni === idPermintaan) {
+          setLoading(false);
+          if (pengendaliPermintaan === pengendali) pengendaliPermintaan = null;
+        }
       }
     }
 
@@ -1384,6 +1564,9 @@
 
     function resetKeAwal() {
       pushUndo();
+      batalkanPermintaanAktif();
+      hasilTerakhir = null;
+      if (el.resultContent) el.resultContent.hidden = true;
       el.titik.value = "0";
       el.variabel.value = "x";
       el.nlInput.value = "";
@@ -1414,6 +1597,7 @@
 
     el.titik.addEventListener("input", updatePreview);
     el.variabel.addEventListener("change", updatePreview);
+    el.nlInput.addEventListener("beforeinput", () => pushUndo());
     el.nlInput.addEventListener("input", updatePreview);
     el.nlInput.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {

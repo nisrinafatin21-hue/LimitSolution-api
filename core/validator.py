@@ -39,19 +39,60 @@ _FUNGSI_DIIZINKAN = {
     "sec",
     "csc",
     "cosec",
-    "asin",
-    "acos",
-    "atan",
-    "arcsin",
-    "arccos",
-    "arctan",
     "sqrt",
     "akar",
+    "cbrt",
+    "nroot",
     "abs",
-    "exp",
-    "ln",
-    "log",
 }
+
+# Fungsi yang menerima lebih dari satu argumen dan memakai koma sebagai pemisah.
+_FUNGSI_BANYAK_ARG = ("nroot",)
+
+
+def koma_arg_fungsi(teks: str) -> set:
+    """Mengembalikan indeks koma yang berfungsi sebagai pemisah argumen fungsi.
+
+    Koma desimal Indonesia (mis. ``0,5``) tidak dianggap pemisah. Koma pemisah
+    argumen hanya dilindungi di dalam pemanggilan fungsi multi-argumen seperti
+    ``nroot(x, 3)``.
+    """
+    dilindungi = set()
+    rendah = teks.lower()
+    for nama in _FUNGSI_BANYAK_ARG:
+        for cocok in re.finditer(rf"(?<![a-z]){re.escape(nama)}\s*\(", rendah):
+            buka = cocok.end() - 1
+            kedalaman = 0
+            koma = []
+            for i in range(buka, len(rendah)):
+                ch = rendah[i]
+                if ch == "(":
+                    kedalaman += 1
+                elif ch == ")":
+                    kedalaman -= 1
+                    if kedalaman == 0:
+                        break
+                elif ch == "," and kedalaman == 1:
+                    koma.append(i)
+            if len(koma) != 1:
+                continue
+            dilindungi.add(koma[0])
+    return dilindungi
+
+
+def ganti_koma_desimal(teks: str) -> str:
+    """Mengubah koma desimal Indonesia menjadi titik tanpa merusak argumen fungsi."""
+    dilindungi = koma_arg_fungsi(teks)
+    karakter = list(teks)
+    for i in range(1, len(karakter) - 1):
+        if (
+            karakter[i] == ","
+            and i not in dilindungi
+            and karakter[i - 1].isdigit()
+            and karakter[i + 1].isdigit()
+        ):
+            karakter[i] = "."
+    return "".join(karakter)
 
 # Token nilai pendekatan yang valid untuk limit tak hingga
 _TOKEN_TAK_HINGGA_POSITIF = {
@@ -153,10 +194,15 @@ def validasi_ekspresi(teks: str, variabel: str = "x") -> Tuple[bool, Optional[st
     if not ok_aman:
         return False, err_aman
 
-    # Tolak koma selain pemisah desimal (contoh: 0,5 valid; sin(x, 2) ditolak)
-    bersih_desimal = re.sub(r"(?<=\d),(?=\d)", ".", bersih)
-    if "," in bersih_desimal:
-        return False, "Tanda koma hanya digunakan untuk desimal (contoh: 0,5)."
+    # Tolak koma selain pemisah desimal atau argumen fungsi bervariasi (nroot)
+    dilindungi = koma_arg_fungsi(bersih)
+    bersih_desimal = ganti_koma_desimal(bersih)
+    for i, ch in enumerate(bersih_desimal):
+        if ch == "," and i not in dilindungi:
+            return False, (
+                "Tanda koma hanya digunakan untuk desimal (contoh: 0,5) "
+                "atau pemisah argumen pada nroot(...)."
+            )
 
     # Tolak format desimal ganda (1.2.3) atau titik berdiri sendiri
     if re.search(r"\d+\.\d+\.\d+", bersih_desimal):
@@ -180,8 +226,15 @@ def validasi_ekspresi(teks: str, variabel: str = "x") -> Tuple[bool, Optional[st
 
     # Tolak kata yang bukan fungsi/konstanta matematika yang dikenali
     kata_ditemukan = re.findall(r"[a-zA-Z]+", bersih_desimal.lower())
-    konstanta_dikenal = {"pi", "e", "oo", "inf", "sqrt", "akar", var_kecil}
+    konstanta_dikenal = {"pi", "oo", "inf", "sqrt", "akar", var_kecil}
     for kata in kata_ditemukan:
+        if kata == "e":
+            return (
+                False,
+                "Konstanta e dan fungsi logaritma/eksponensial tidak didukung pada materi limit ini. "
+                f"Gunakan fungsi seperti sin({var_kecil}), cos({var_kecil}), tan({var_kecil}), "
+                f"atau sqrt({var_kecil}).",
+            )
         if kata in _FUNGSI_DIIZINKAN or kata in konstanta_dikenal:
             continue
         if any(kata == f + var_kecil for f in _FUNGSI_DIIZINKAN):
@@ -207,6 +260,8 @@ def validasi_pendekatan(nilai: str, mode: str = "trigonometri") -> Tuple[bool, O
         return False, "Nilai pendekatan limit tidak boleh kosong."
 
     bersih = nilai.strip()
+    if len(bersih) > 100:
+        return False, "Nilai pendekatan terlalu panjang (maksimal 100 karakter)."
     token = re.sub(r"\s+", "", bersih.lower())
 
     if mode == "tak_hingga":

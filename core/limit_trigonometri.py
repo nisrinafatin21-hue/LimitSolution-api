@@ -8,6 +8,15 @@ from sympy.calculus.util import AccumBounds
 from .parser import parse_ekspresi, parse_nilai_pendekatan
 
 
+def _di_luar_bilangan_real(nilai: sp.Expr) -> bool:
+    """Mendeteksi hasil limit yang kompleks atau bercabang di luar bilangan real."""
+    if getattr(nilai, "has", lambda *_: False)(sp.I):
+        return True
+    if nilai is sp.oo or nilai is -sp.oo or nilai is sp.zoo or nilai is sp.nan:
+        return False
+    return getattr(nilai, "is_real", None) is False
+
+
 def _buat_langkah(judul: str, penjelasan: str, rumus_latex: str) -> Dict[str, str]:
     return {
         "judul": judul,
@@ -188,7 +197,7 @@ def _langkah_lhopital(
     den: sp.Expr,
     var: sp.Symbol,
     titik: sp.Expr,
-    maks_iterasi: int = 3,
+    maks_iterasi: int = 5,
 ) -> List[Dict[str, str]]:
     """Menyusun langkah Aturan L'Hôpital untuk bentuk tak tentu 0/0 yang lebih kompleks."""
     langkah: List[Dict[str, str]] = []
@@ -241,7 +250,7 @@ def selesaikan_limit_trigonometri(
     except ValueError as err:
         return {
             "berhasil": False,
-            "jenis": "Limit Trigonometri",
+            "jenis": "Limit Hingga & Trigonometri",
             "soal_latex": "",
             "hasil_latex": "",
             "hasil_teks": "",
@@ -280,7 +289,7 @@ def selesaikan_limit_trigonometri(
                 ]
                 return {
                     "berhasil": True,
-                    "jenis": "Limit Trigonometri",
+                    "jenis": "Limit Hingga & Trigonometri",
                     "soal_latex": soal_latex,
                     "hasil_latex": r"\text{Tidak ada}",
                     "hasil_teks": "Tidak ada",
@@ -290,12 +299,36 @@ def selesaikan_limit_trigonometri(
     except Exception as exc:
         return {
             "berhasil": False,
-            "jenis": "Limit Trigonometri",
+            "jenis": "Limit Hingga & Trigonometri",
             "soal_latex": soal_latex,
             "hasil_latex": "",
             "hasil_teks": "",
             "langkah": [],
             "error": f"Gagal menghitung limit secara simbolik: {exc}",
+        }
+
+    if isinstance(hasil_akhir, sp.Limit):
+        return {
+            "berhasil": False,
+            "jenis": "Limit Hingga & Trigonometri",
+            "soal_latex": soal_latex,
+            "hasil_latex": "",
+            "hasil_teks": "",
+            "langkah": [],
+            "error": "Limit tidak dapat dievaluasi secara simbolik.",
+        }
+    if _di_luar_bilangan_real(hasil_akhir):
+        return {
+            "berhasil": False,
+            "jenis": "Limit Hingga & Trigonometri",
+            "soal_latex": soal_latex,
+            "hasil_latex": "",
+            "hasil_teks": "",
+            "langkah": [],
+            "error": (
+                "Limit berada di luar domain bilangan real karena menghasilkan bilangan kompleks. "
+                f"Periksa kembali domain fungsi dan nilai pendekatan {var_latex} → {titik_latex}."
+            ),
         }
 
     hasil_latex, hasil_teks = _format_hasil(hasil_akhir)
@@ -320,7 +353,7 @@ def selesaikan_limit_trigonometri(
             )
         return {
             "berhasil": True,
-            "jenis": "Limit Trigonometri",
+            "jenis": "Limit Hingga & Trigonometri",
             "soal_latex": soal_latex,
             "hasil_latex": hasil_latex,
             "hasil_teks": hasil_teks,
@@ -343,7 +376,7 @@ def selesaikan_limit_trigonometri(
             )
             return {
                 "berhasil": True,
-                "jenis": "Limit Trigonometri",
+                "jenis": "Limit Hingga & Trigonometri",
                 "soal_latex": soal_latex,
                 "hasil_latex": hasil_latex,
                 "hasil_teks": hasil_teks,
@@ -434,7 +467,7 @@ def selesaikan_limit_trigonometri(
                 )
                 return {
                     "berhasil": True,
-                    "jenis": "Limit Trigonometri",
+                    "jenis": "Limit Hingga & Trigonometri",
                     "soal_latex": soal_latex,
                     "hasil_latex": hasil_latex,
                     "hasil_teks": hasil_teks,
@@ -465,7 +498,7 @@ def selesaikan_limit_trigonometri(
                     )
                     return {
                         "berhasil": True,
-                        "jenis": "Limit Trigonometri",
+                        "jenis": "Limit Hingga & Trigonometri",
                         "soal_latex": soal_latex,
                         "hasil_latex": hasil_latex,
                         "hasil_teks": hasil_teks,
@@ -477,6 +510,17 @@ def selesaikan_limit_trigonometri(
         langkah_lh = _langkah_lhopital(kerja_num, kerja_den, kerja_var, titik_kerja)
         if langkah_lh:
             langkah.extend(langkah_lh)
+            sudah_selesai = any(
+                s["judul"] == "Substitusi langsung hasil turunan" for s in langkah_lh
+            )
+            if not sudah_selesai:
+                langkah.append(
+                    _buat_langkah(
+                        "Sederhanakan dan evaluasi simbolik",
+                        "Lanjutkan penyederhanaan aljabar dan evaluasi simbolik untuk memperoleh nilai limit.",
+                        rf"{soal_latex} = {hasil_latex}",
+                    )
+                )
         else:
             langkah.append(
                 _buat_langkah(
@@ -506,7 +550,7 @@ def selesaikan_limit_trigonometri(
 
     return {
         "berhasil": True,
-        "jenis": "Limit Trigonometri",
+        "jenis": "Limit Hingga & Trigonometri",
         "soal_latex": soal_latex,
         "hasil_latex": hasil_latex,
         "hasil_teks": hasil_teks,

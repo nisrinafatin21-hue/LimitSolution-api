@@ -95,6 +95,40 @@ class TestValidator(unittest.TestCase):
         ok_valid, err_valid = validasi_pendekatan("oo", mode="tak_hingga")
         self.assertTrue(ok_valid, f"Error tidak terduga: {err_valid}")
 
+        ok_terlalu_panjang, err_terlalu_panjang = validasi_pendekatan(
+            "0" * 101, mode="trigonometri"
+        )
+        self.assertFalse(ok_terlalu_panjang)
+        self.assertIsNotNone(err_terlalu_panjang)
+
+    def test_koma_argumen_dan_desimal(self) -> None:
+        for teks in ("nroot(x, 3)", "sqrt(0,5)"):
+            ok, err = validasi_ekspresi(teks, variabel="x")
+            self.assertTrue(ok, f"Input '{teks}' seharusnya valid: {err}")
+
+        ok, err = validasi_ekspresi("sin(x, 2)", variabel="x")
+        self.assertFalse(ok)
+        self.assertIsNotNone(err)
+
+    def test_fungsi_log_eksponen_invers_dan_e_ditolak(self) -> None:
+        for teks in (
+            "ln(x)",
+            "log(x)",
+            "log10(x)",
+            "log(x, 10)",
+            "exp(x)",
+            "e^x",
+            "e",
+            "asin(x)",
+            "acos(x)",
+            "atan(x)",
+            "arcsin(x)",
+        ):
+            with self.subTest(ekspresi=teks):
+                ok, err = validasi_ekspresi(teks, variabel="x")
+                self.assertFalse(ok)
+                self.assertIsNotNone(err)
+
 
 class TestParser(unittest.TestCase):
     """Pengujian normalisasi notasi matematika (pangkat, akar, trig, tak hingga)."""
@@ -118,6 +152,16 @@ class TestParser(unittest.TestCase):
         self.assertEqual(parse_nilai_pendekatan("-∞", mode="tak_hingga"), -sp.oo)
         self.assertEqual(parse_nilai_pendekatan("pi/4", mode="trigonometri"), sp.pi / 4)
         self.assertEqual(parse_nilai_pendekatan("0", mode="trigonometri"), 0)
+        self.assertEqual(parse_nilai_pendekatan("takhingga", mode="tak_hingga"), sp.oo)
+        self.assertEqual(parse_nilai_pendekatan("tak hingga", mode="tak_hingga"), sp.oo)
+        self.assertEqual(parse_nilai_pendekatan("-takhingga", mode="tak_hingga"), -sp.oo)
+
+    def test_akar_real_cbrt_dan_nroot(self) -> None:
+        expr_cbrt, var_cbrt = parse_ekspresi("cbrt(x)", variabel="x")
+        self.assertEqual(expr_cbrt.subs(var_cbrt, -8), -2)
+
+        expr_nroot, var_nroot = parse_ekspresi("nroot(x, 3)", variabel="x")
+        self.assertEqual(expr_nroot.subs(var_nroot, -8), -2)
 
 
 class TestBankContohSoal(unittest.TestCase):
@@ -191,6 +235,37 @@ class TestKasusKhusus(unittest.TestCase):
         self.assertTrue(hasil["berhasil"])
         self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "2"))
 
+    def test_langkah_limit_tak_hingga_substitusi_dan_hasil_akhir(self) -> None:
+        kasus = [
+            ("sqrt(x^2 + 4x + 1) - sqrt(x^2 - 2x + 3)", "oo", "3"),
+            ("sqrt(x^2 + 4x + 1) - sqrt(x^2 - 2x + 3)", "-oo", "-3"),
+            ("sqrt(4x^2 + 6x) - 2x", "oo", "3/2"),
+            ("sqrt(4x^2 + 1)/(x - 3)", "-oo", "-2"),
+            ("(3x^2 + 2x - 1)/(2x^2 - x + 5)", "oo", "3/2"),
+        ]
+        for ekspresi, titik, harapan in kasus:
+            with self.subTest(ekspresi=ekspresi, titik=titik):
+                hasil = selesaikan_limit_tak_hingga(
+                    ekspresi, titik_str=titik, variabel_str="x"
+                )
+                self.assertTrue(hasil["berhasil"], hasil["error"])
+                self.assertTrue(_samakan_hasil(hasil["hasil_teks"], harapan))
+                judul = [langkah["judul"] for langkah in hasil["langkah"]]
+                self.assertEqual(judul[-1], "Hasil akhir")
+                self.assertIn("Substitusi nilai tak hingga", judul)
+                langkah_akhir = hasil["langkah"][-1]
+                self.assertTrue(langkah_akhir["rumus_latex"].startswith(r"\boxed{"))
+                self.assertIn(hasil["hasil_latex"], langkah_akhir["rumus_latex"])
+
+        hasil_sekawan = selesaikan_limit_tak_hingga(
+            "sqrt(x^2 + 4x + 1) - sqrt(x^2 - 2x + 3)", titik_str="oo", variabel_str="x"
+        )
+        judul = [langkah["judul"] for langkah in hasil_sekawan["langkah"]]
+        self.assertLess(
+            judul.index("Sederhanakan hasil perkalian sekawan"),
+            judul.index("Substitusi nilai tak hingga"),
+        )
+
     def test_input_tidak_valid_mengembalikan_berhasil_false(self) -> None:
         hasil_trig = selesaikan_limit_trigonometri("eval(x)", titik_str="0", variabel_str="x")
         self.assertFalse(hasil_trig["berhasil"])
@@ -199,6 +274,49 @@ class TestKasusKhusus(unittest.TestCase):
         hasil_inf = selesaikan_limit_tak_hingga("(sin(x)", titik_str="oo", variabel_str="x")
         self.assertFalse(hasil_inf["berhasil"])
         self.assertIsNotNone(hasil_inf["error"])
+
+    def test_hasil_kompleks_ditolak(self) -> None:
+        kasus = [
+            ("sqrt(x)", "-1", selesaikan_limit_trigonometri),
+            ("x^(1/3)", "-8", selesaikan_limit_trigonometri),
+            ("sqrt(x^2 - 4)", "0", selesaikan_limit_trigonometri),
+        ]
+        for ekspresi, titik, solver in kasus:
+            with self.subTest(ekspresi=ekspresi, titik=titik):
+                hasil = solver(ekspresi, titik_str=titik, variabel_str="x")
+                self.assertFalse(hasil["berhasil"])
+                self.assertIn("bilangan real", hasil["error"])
+
+    def test_akar_real_cbrt_dan_nroot(self) -> None:
+        hasil_cbrt = selesaikan_limit_trigonometri("cbrt(x)", titik_str="-8", variabel_str="x")
+        self.assertTrue(hasil_cbrt["berhasil"])
+        self.assertTrue(_samakan_hasil(hasil_cbrt["hasil_teks"], "-2"))
+
+        hasil_nroot = selesaikan_limit_trigonometri("nroot(x, 3)", titik_str="-8", variabel_str="x")
+        self.assertTrue(hasil_nroot["berhasil"])
+        self.assertTrue(_samakan_hasil(hasil_nroot["hasil_teks"], "-2"))
+
+        hasil_nroot_genap = selesaikan_limit_trigonometri(
+            "nroot(x, 2)", titik_str="-4", variabel_str="x"
+        )
+        self.assertFalse(hasil_nroot_genap["berhasil"])
+
+        for teks in ("log(x, 10)", "log10(x)", "ln(x)", "exp(x)", "asin(x)", "e^x"):
+            with self.subTest(ekspresi=teks):
+                hasil = selesaikan_limit_trigonometri(
+                    teks, titik_str="0", variabel_str="x"
+                )
+                self.assertFalse(hasil["berhasil"])
+                self.assertIsNotNone(hasil["error"])
+
+    def test_lhopital_konvergen_lebih_dari_tiga_langkah(self) -> None:
+        hasil = selesaikan_limit_trigonometri(
+            "(1 - cos(x^2))/x^4", titik_str="0", variabel_str="x"
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "1/2"))
+        self.assertGreaterEqual(len(hasil["langkah"]), 4)
+        self.assertEqual(hasil["langkah"][-1]["judul"], "Substitusi langsung hasil turunan")
 
 
 if __name__ == "__main__":

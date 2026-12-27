@@ -8,6 +8,15 @@ from sympy.calculus.util import AccumBounds
 from .parser import parse_ekspresi, parse_nilai_pendekatan
 
 
+def _di_luar_bilangan_real(nilai: sp.Expr) -> bool:
+    """Mendeteksi hasil limit yang kompleks atau bercabang di luar bilangan real."""
+    if getattr(nilai, "has", lambda *_: False)(sp.I):
+        return True
+    if nilai is sp.oo or nilai is -sp.oo or nilai is sp.zoo or nilai is sp.nan:
+        return False
+    return getattr(nilai, "is_real", None) is False
+
+
 def _buat_langkah(judul: str, penjelasan: str, rumus_latex: str) -> Dict[str, str]:
     return {
         "judul": judul,
@@ -32,6 +41,67 @@ def _format_hasil(nilai: sp.Expr) -> Tuple[str, str]:
 
     sederhana = sp.simplify(nilai)
     return sp.latex(sederhana), str(sederhana)
+
+
+def _titik_teks(titik: sp.Expr) -> str:
+    """Representasi teks nilai pendekatan untuk penjelasan langkah."""
+    if titik is sp.oo:
+        return "∞"
+    if titik is -sp.oo:
+        return "−∞"
+    return str(titik)
+
+
+def _langkah_hasil_akhir(
+    soal_latex: str,
+    hasil_latex: str,
+    hasil_teks: str,
+) -> Dict[str, str]:
+    return _buat_langkah(
+        "Hasil akhir",
+        f"Jadi, nilai limit fungsi tersebut adalah {hasil_teks}.",
+        rf"\boxed{{{soal_latex} = {hasil_latex}}}",
+    )
+
+
+def _normalisasi_tak_hingga(
+    expr: sp.Expr,
+    var: sp.Symbol,
+    p: int,
+    titik: sp.Expr,
+) -> Optional[Tuple[sp.Expr, sp.Expr]]:
+    """Membagi expr dengan var^p dan menyiapkannya untuk substitusi x → ±∞.
+
+    Mengembalikan (bentuk_ternormalisasi, nilai_limit) atau None jika gagal.
+    Tanda akar untuk x → -∞ ditangani dengan memakai variabel bantu positif.
+    """
+    arah = -1 if titik is -sp.oo else 1
+    bantu = sp.Symbol("_u", positive=True)
+    try:
+        expr_bantu = expr.subs(var, arah / bantu)
+        ternormal_bantu = sp.simplify(sp.expand(expr_bantu) * bantu**p / arah**p)
+        ternormal = ternormal_bantu.subs(bantu, arah / var)
+        batas = sp.simplify(ternormal_bantu.subs(bantu, 0))
+    except Exception:
+        return None
+    if ternormal.has(bantu) or not getattr(batas, "is_finite", False):
+        return None
+    if batas in (sp.nan, sp.zoo):
+        return None
+    return ternormal, batas
+
+
+def _derajat_pertumbuhan(expr: sp.Expr, var: sp.Symbol, maks: int = 8) -> Optional[int]:
+    """Menaksir pangkat pertumbuhan expr saat var → +∞."""
+    for p in range(maks + 1):
+        try:
+            calon = expr if p == 0 else expr / var**p
+            batas = sp.limit(calon, var, sp.oo)
+        except Exception:
+            return None
+        if getattr(batas, "is_finite", False) and batas != 0:
+            return p
+    return None
 
 
 def _mengandung_akar(expr: sp.Expr) -> bool:
@@ -89,6 +159,8 @@ def _langkah_rasionalisasi(
     var: sp.Symbol,
     titik: sp.Expr,
     hasil_latex: str,
+    soal_latex: str,
+    hasil_teks: str,
 ) -> Optional[List[Dict[str, str]]]:
     """Menyusun langkah perkalian sekawan untuk bentuk tak tentu ∞ - ∞ yang memuat akar."""
     pasangan = _ekstrak_dua_suku_akar(expr, var)
@@ -98,6 +170,7 @@ def _langkah_rasionalisasi(
     a, b = pasangan
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
+    titik_teks = _titik_teks(titik)
 
     try:
         lim_a = sp.limit(a, var, titik)
@@ -116,52 +189,96 @@ def _langkah_rasionalisasi(
     langkah: List[Dict[str, str]] = [
         _buat_langkah(
             "Identifikasi bentuk tak tentu ∞ − ∞",
-            f"Saat {var} → {titik_latex}, kedua suku masing-masing membesar menuju ∞ sehingga selisihnya "
+            f"Saat {var} → {titik_teks}, kedua suku masing-masing membesar menuju ∞ sehingga selisihnya "
             "menghasilkan bentuk tak tentu ∞ − ∞.",
             rf"\lim_{{{var_latex} \to {titik_latex}}} \left({eksp_awal_latex}\right) \longrightarrow \infty - \infty",
         ),
         _buat_langkah(
             "Kalikan dengan bentuk sekawan",
-            "Kalikan pembilang dan penyebut dengan sekawannya, lalu gunakan identitas (A − B)(A + B) = A² − B².",
+            "Kalikan pembilang dan penyebut dengan sekawannya. Identitas (A − B)(A + B) = A² − B² "
+            "akan digunakan pada langkah berikutnya.",
             rf"\lim_{{{var_latex} \to {titik_latex}}} "
-            rf"\left({eksp_awal_latex}\right) \cdot \frac{{{sp.latex(sekawan_expr)}}}{{{sp.latex(sekawan_expr)}}} "
-            rf"= \lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_raw)}}}{{{sp.latex(den_raw)}}}",
+            rf"\left({eksp_awal_latex}\right) \cdot \frac{{{sp.latex(sekawan_expr)}}}{{{sp.latex(sekawan_expr)}}}",
+        ),
+        _buat_langkah(
+            "Sederhanakan hasil perkalian sekawan",
+            "Gunakan identitas (A − B)(A + B) = A² − B² pada pembilang, lalu gabungkan penyebutnya "
+            "sehingga diperoleh bentuk pecahan yang lebih sederhana.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_raw)}}}{{{sp.latex(den_raw)}}}",
         ),
     ]
-
-    if titik is -sp.oo:
-        info_pangkat = (
-            f"Karena {var} → −∞ (bernilai negatif), berlaku √({var}²) = |{var}| = −{var}, "
-            f"sehingga saat dibagi {var}, setiap suku √({var}² + …)/{var} menuju −1."
-        )
-    else:
-        info_pangkat = (
-            f"Karena {var} → +∞ (bernilai positif), berlaku √({var}²) = {var}. "
-            f"Bagi pembilang dan penyebut dengan pangkat tertinggi dari {var}."
-        )
 
     info_deg = _derajat_dominan_polinomial(num_raw, var)
     if info_deg is not None and info_deg[0] >= 1:
         p = info_deg[0]
-        pembagi = var**p
-        num_bagi = sp.expand(num_raw / pembagi)
-        langkah.append(
-            _buat_langkah(
-                f"Bagi pembilang dan penyebut dengan {var}^{p}" if p > 1 else f"Bagi pembilang dan penyebut dengan {var}",
-                f"{info_pangkat} Setiap suku berbentuk konstanta/{var}ⁿ akan menuju 0 saat {var} → {titik_latex}.",
-                rf"\lim_{{{var_latex} \to {titik_latex}}} "
-                rf"\frac{{{sp.latex(num_bagi)}}}{{\frac{{{sp.latex(den_raw)}}}{{{sp.latex(pembagi)}}}}} = {hasil_latex}",
+        pembagi_label = f"{var}^{p}" if p > 1 else f"{var}"
+        norm_num = _normalisasi_tak_hingga(num_raw, var, p, titik)
+        norm_den = _normalisasi_tak_hingga(den_raw, var, p, titik)
+
+        if norm_num is not None and norm_den is not None:
+            num_bagi, batas_num = norm_num
+            den_bagi, batas_den = norm_den
+            if titik is -sp.oo:
+                catatan_arah = (
+                    f"Karena {var} → −∞ (negatif), berlaku √({var}²) = |{var}| = −{var}; "
+                    "tanda ini ikut diperhitungkan saat membagi."
+                )
+            else:
+                catatan_arah = f"Karena {var} → +∞ (positif), berlaku √({var}²) = {var}."
+
+            langkah.append(
+                _buat_langkah(
+                    f"Bagi pembilang dan penyebut dengan {pembagi_label}",
+                    f"Bagi pembilang dan penyebut dengan {pembagi_label}. {catatan_arah} "
+                    f"Suku yang berbentuk konstanta/{var}ⁿ akan menuju 0 saat {var} → {titik_teks}.",
+                    rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                    rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}}",
+                )
             )
+
+            if batas_den != 0:
+                langkah.append(
+                    _buat_langkah(
+                        "Substitusi nilai tak hingga",
+                        f"Substitusi {var} → {titik_teks} ke bentuk yang sudah disederhanakan. "
+                        f"Semua suku yang memuat 1/{var} atau pangkatnya menuju 0, sehingga "
+                        f"pembilang menuju {batas_num} dan penyebut menuju {batas_den}.",
+                        rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                        rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} "
+                        rf"= \frac{{{sp.latex(batas_num)}}}{{{sp.latex(batas_den)}}} = {hasil_latex}",
+                    )
+                )
+            else:
+                langkah.append(
+                    _buat_langkah(
+                        "Substitusi nilai tak hingga",
+                        f"Substitusi {var} → {titik_teks} ke bentuk yang sudah disederhanakan untuk "
+                        "memperoleh nilai limit.",
+                        rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                        rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} = {hasil_latex}",
+                    )
+                )
+
+            langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
+            return langkah
+
+    if titik is -sp.oo:
+        catatan_arah = (
+            f"Karena {var} → −∞ (negatif), berlaku √({var}²) = |{var}| = −{var}."
         )
     else:
-        langkah.append(
-            _buat_langkah(
-                "Bagi pembilang dan penyebut dengan pangkat tertinggi",
-                f"{info_pangkat} Setelah menyederhanakan suku yang menuju 0, diperoleh hasil akhir:",
-                rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_raw)}}}{{{sp.latex(den_raw)}}} = {hasil_latex}",
-            )
-        )
+        catatan_arah = f"Karena {var} → +∞ (positif), berlaku √({var}²) = {var}."
 
+    langkah.append(
+        _buat_langkah(
+            "Substitusi nilai tak hingga",
+            f"Setelah bentuk sekawan disederhanakan, substitusikan {var} → {titik_teks}. "
+            f"{catatan_arah} Suku yang menuju 0 dihilangkan sehingga diperoleh nilai limit {hasil_teks}.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} "
+            rf"\frac{{{sp.latex(num_raw)}}}{{{sp.latex(den_raw)}}} = {hasil_latex}",
+        )
+    )
+    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
     return langkah
 
 
@@ -172,6 +289,8 @@ def _langkah_pecahan_polinomial(
     titik: sp.Expr,
     hasil_akhir: sp.Expr,
     hasil_latex: str,
+    soal_latex: str,
+    hasil_teks: str,
 ) -> Optional[List[Dict[str, str]]]:
     """Menyusun langkah pembagian dengan pangkat tertinggi untuk pecahan polinomial."""
     info_num = _derajat_dominan_polinomial(num, var)
@@ -186,6 +305,7 @@ def _langkah_pecahan_polinomial(
 
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
+    titik_teks = _titik_teks(titik)
     p = max(deg_num, deg_den)
     pembagi = var**p
     pembagi_label = f"{var}^{p}" if p > 1 else f"{var}"
@@ -201,32 +321,44 @@ def _langkah_pecahan_polinomial(
         ),
         _buat_langkah(
             f"Bagi pembilang dan penyebut dengan {pembagi_label}",
-            f"Bagi setiap suku pada pembilang dan penyebut dengan pangkat tertinggi ({pembagi_label}), "
-            f"lalu gunakan sifat lim ({var} → {titik_latex}) k/{var}ⁿ = 0 untuk n > 0.",
+            f"Bagi setiap suku pada pembilang dan penyebut dengan pangkat tertinggi ({pembagi_label}). "
+            f"Saat {var} → {titik_teks}, suku yang memuat 1/{var} atau pangkatnya menuju 0.",
             rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}}",
         ),
     ]
 
     if deg_num < deg_den:
-        alasan = (
-            f"Karena derajat pembilang ({deg_num}) < derajat penyebut ({deg_den}), "
-            "pembilang menuju 0 sedangkan penyebut menuju konstanta tak nol sehingga limitnya 0."
+        penjelasan_substitusi = (
+            f"Substitusi {var} → {titik_teks}: pembilang menuju 0 sedangkan penyebut menuju "
+            f"koefisien utamanya, yaitu {lc_den}."
         )
-        rumus_akhir = rf"\frac{{0}}{{{sp.latex(lc_den)}}} = 0"
+        rumus_substitusi = (
+            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} "
+            rf"= \frac{{0}}{{{sp.latex(lc_den)}}} = {hasil_latex}"
+        )
     elif deg_num == deg_den:
-        alasan = (
-            f"Karena derajat pembilang ({deg_num}) = derajat penyebut ({deg_den}), "
-            "hasil limit merupakan perbandingan koefisien pangkat tertingginya."
+        penjelasan_substitusi = (
+            f"Substitusi {var} → {titik_teks}: semua suku yang memuat 1/{var} menghilang, sehingga "
+            "limitnya adalah perbandingan koefisien pangkat tertinggi."
         )
-        rumus_akhir = rf"\frac{{{sp.latex(lc_num)}}}{{{sp.latex(lc_den)}}} = {hasil_latex}"
+        rumus_substitusi = (
+            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} "
+            rf"= \frac{{{sp.latex(lc_num)}}}{{{sp.latex(lc_den)}}} = {hasil_latex}"
+        )
     else:
-        alasan = (
-            f"Karena derajat pembilang ({deg_num}) > derajat penyebut ({deg_den}), "
-            f"nilai fungsi membesar tanpa batas dengan tanda sesuai suku dominan saat {var} → {titik_latex}."
+        penjelasan_substitusi = (
+            f"Substitusi {var} → {titik_teks}: pembilang menuju konstanta tak nol sedangkan penyebut "
+            f"menuju 0, sehingga nilai limitnya {hasil_teks} dengan tanda sesuai suku dominan."
         )
-        rumus_akhir = rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}} = {hasil_latex}"
+        rumus_substitusi = (
+            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} "
+            rf"= {hasil_latex}"
+        )
 
-    langkah.append(_buat_langkah("Simpulkan hasil limit", alasan, rumus_akhir))
+    langkah.append(
+        _buat_langkah("Substitusi nilai tak hingga", penjelasan_substitusi, rumus_substitusi)
+    )
+    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
     return langkah
 
 
@@ -236,6 +368,8 @@ def _langkah_pecahan_akar(
     var: sp.Symbol,
     titik: sp.Expr,
     hasil_latex: str,
+    soal_latex: str,
+    hasil_teks: str,
 ) -> Optional[List[Dict[str, str]]]:
     """Menyusun langkah untuk pecahan yang memuat akar kuadrat (memperhatikan |x| saat x -> -∞)."""
     if not (_mengandung_akar(num) or _mengandung_akar(den)):
@@ -243,6 +377,7 @@ def _langkah_pecahan_akar(
 
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
+    titik_teks = _titik_teks(titik)
 
     if titik is -sp.oo:
         catatan_tanda = (
@@ -255,19 +390,69 @@ def _langkah_pecahan_akar(
             "Keluarkan faktor pangkat tertinggi dari dalam akar, lalu bagi pembilang dan penyebut."
         )
 
-    return [
+    langkah: List[Dict[str, str]] = [
         _buat_langkah(
             "Identifikasi bentuk pecahan dengan akar",
             catatan_tanda,
             rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}}",
-        ),
-        _buat_langkah(
-            "Bagi dengan pangkat tertinggi dan evaluasi",
-            f"Setelah membagi pembilang dan penyebut dengan pangkat dominan, semua suku berbentuk k/{var}ⁿ "
-            f"menuju 0 saat {var} → {titik_latex}, sehingga diperoleh:",
-            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}} = {hasil_latex}",
-        ),
+        )
     ]
+
+    deg_num = _derajat_pertumbuhan(num, var)
+    deg_den = _derajat_pertumbuhan(den, var)
+    p = max(deg_num, deg_den) if deg_num is not None and deg_den is not None else None
+
+    if p is not None and p >= 1:
+        norm_num = _normalisasi_tak_hingga(num, var, p, titik)
+        norm_den = _normalisasi_tak_hingga(den, var, p, titik)
+        if norm_num is not None and norm_den is not None:
+            num_bagi, batas_num = norm_num
+            den_bagi, batas_den = norm_den
+            pembagi_label = f"{var}^{p}" if p > 1 else f"{var}"
+            langkah.append(
+                _buat_langkah(
+                    f"Bagi pembilang dan penyebut dengan {pembagi_label}",
+                    f"Bagi pembilang dan penyebut dengan pangkat tertinggi, yaitu {pembagi_label}. "
+                    f"Suku yang memuat 1/{var} atau pangkatnya akan menuju 0 saat {var} → {titik_teks}.",
+                    rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                    rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}}",
+                )
+            )
+            if batas_den != 0:
+                langkah.append(
+                    _buat_langkah(
+                        "Substitusi nilai tak hingga",
+                        f"Substitusi {var} → {titik_teks} ke bentuk yang sudah disederhanakan. "
+                        f"Pembilang menuju {batas_num} dan penyebut menuju {batas_den}.",
+                        rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                        rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} "
+                        rf"= \frac{{{sp.latex(batas_num)}}}{{{sp.latex(batas_den)}}} = {hasil_latex}",
+                    )
+                )
+            else:
+                langkah.append(
+                    _buat_langkah(
+                        "Substitusi nilai tak hingga",
+                        f"Substitusi {var} → {titik_teks} ke bentuk yang sudah disederhanakan untuk "
+                        "memperoleh nilai limit.",
+                        rf"\lim_{{{var_latex} \to {titik_latex}}} "
+                        rf"\frac{{{sp.latex(num_bagi)}}}{{{sp.latex(den_bagi)}}} = {hasil_latex}",
+                    )
+                )
+            langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
+            return langkah
+
+    langkah.append(
+        _buat_langkah(
+            "Substitusi nilai tak hingga",
+            f"Setelah membagi pembilang dan penyebut dengan pangkat dominan, substitusikan "
+            f"{var} → {titik_teks}. Suku yang menuju 0 dihilangkan sehingga diperoleh nilai limit {hasil_teks}.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} "
+            rf"\frac{{{sp.latex(num)}}}{{{sp.latex(den)}}} = {hasil_latex}",
+        )
+    )
+    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
+    return langkah
 
 
 def selesaikan_limit_tak_hingga(
@@ -303,6 +488,7 @@ def selesaikan_limit_tak_hingga(
 
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
+    titik_teks = _titik_teks(titik)
     soal_latex = rf"\lim_{{{var_latex} \to {titik_latex}}} \left({sp.latex(expr)}\right)"
 
     try:
@@ -318,10 +504,36 @@ def selesaikan_limit_tak_hingga(
             "error": f"Gagal menghitung limit secara simbolik: {exc}",
         }
 
+    if isinstance(hasil_akhir, sp.Limit):
+        return {
+            "berhasil": False,
+            "jenis": "Limit Tak Hingga",
+            "soal_latex": soal_latex,
+            "hasil_latex": "",
+            "hasil_teks": "",
+            "langkah": [],
+            "error": "Limit tidak dapat dievaluasi secara simbolik.",
+        }
+    if _di_luar_bilangan_real(hasil_akhir):
+        return {
+            "berhasil": False,
+            "jenis": "Limit Tak Hingga",
+            "soal_latex": soal_latex,
+            "hasil_latex": "",
+            "hasil_teks": "",
+            "langkah": [],
+            "error": (
+                "Limit berada di luar domain bilangan real karena menghasilkan bilangan kompleks. "
+                f"Periksa kembali domain fungsi dan nilai pendekatan {var_latex} → {titik_latex}."
+            ),
+        }
+
     hasil_latex, hasil_teks = _format_hasil(hasil_akhir)
 
     # 1. Coba pola selisih akar (bentuk tak tentu ∞ - ∞) -> rasionalisasi sekawan
-    langkah_akar_selisih = _langkah_rasionalisasi(expr, var, titik, hasil_latex)
+    langkah_akar_selisih = _langkah_rasionalisasi(
+        expr, var, titik, hasil_latex, soal_latex, hasil_teks
+    )
     if langkah_akar_selisih:
         return {
             "berhasil": True,
@@ -337,7 +549,9 @@ def selesaikan_limit_tak_hingga(
 
     # 2. Coba pola pecahan polinomial -> bagi pangkat tertinggi
     if den != 1:
-        langkah_poli = _langkah_pecahan_polinomial(num, den, var, titik, hasil_akhir, hasil_latex)
+        langkah_poli = _langkah_pecahan_polinomial(
+            num, den, var, titik, hasil_akhir, hasil_latex, soal_latex, hasil_teks
+        )
         if langkah_poli:
             return {
                 "berhasil": True,
@@ -350,7 +564,9 @@ def selesaikan_limit_tak_hingga(
             }
 
         # 3. Coba pola pecahan dengan akar (mis. sqrt(4x^2+1)/(x-3))
-        langkah_pecahan_ak = _langkah_pecahan_akar(num, den, var, titik, hasil_latex)
+        langkah_pecahan_ak = _langkah_pecahan_akar(
+            num, den, var, titik, hasil_latex, soal_latex, hasil_teks
+        )
         if langkah_pecahan_ak:
             return {
                 "berhasil": True,
@@ -368,7 +584,7 @@ def selesaikan_limit_tak_hingga(
             langkah = [
                 _buat_langkah(
                     "Evaluasi perilaku osilasi",
-                    f"Saat {var} → {titik_latex}, fungsi trigonometri terus berosilasi sehingga tidak menuju satu nilai tetap.",
+                    f"Saat {var} → {titik_teks}, fungsi trigonometri terus berosilasi sehingga tidak menuju satu nilai tetap.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             ]
@@ -381,7 +597,7 @@ def selesaikan_limit_tak_hingga(
                 ),
                 _buat_langkah(
                     "Ambil limit di kedua batas",
-                    f"Saat {var} → {titik_latex}, batas kiri dan batas kanan sama-sama menuju 0, sehingga limit fungsi bernilai 0.",
+                    f"Saat {var} → {titik_teks}, batas kiri dan batas kanan sama-sama menuju 0, sehingga limit fungsi bernilai 0.",
                     rf"{soal_latex} = 0",
                 ),
             ]
@@ -393,6 +609,7 @@ def selesaikan_limit_tak_hingga(
                     rf"{soal_latex} = {hasil_latex}",
                 )
             ]
+        langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
         return {
             "berhasil": True,
             "jenis": "Limit Tak Hingga",
@@ -407,15 +624,16 @@ def selesaikan_limit_tak_hingga(
     langkah = [
         _buat_langkah(
             "Analisis suku dominan saat menuju tak hingga",
-            f"Perhatikan suku dengan pertumbuhan paling cepat ketika {var} → {titik_latex}.",
+            f"Perhatikan suku dengan pertumbuhan paling cepat ketika {var} → {titik_teks}.",
             rf"{soal_latex}",
         ),
         _buat_langkah(
-            "Evaluasi hasil limit",
-            "Berdasarkan penyederhanaan simbolik, diperoleh hasil akhir:",
+            "Substitusi nilai tak hingga dan evaluasi",
+            "Berdasarkan penyederhanaan simbolik setelah substitusi nilai tak hingga, diperoleh:",
             rf"{soal_latex} = {hasil_latex}",
         ),
     ]
+    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
     return {
         "berhasil": True,
         "jenis": "Limit Tak Hingga",

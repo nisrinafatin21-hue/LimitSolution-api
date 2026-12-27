@@ -14,8 +14,18 @@
   />
 
   <!-- KaTeX untuk merender output langkah matematika LaTeX -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css" />
-  <script defer src="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js"></script>
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+"
+    crossorigin="anonymous"
+  />
+  <script
+    defer
+    src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"
+    integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg"
+    crossorigin="anonymous"
+  ></script>
 
   <!-- CSS ala Wolfram|Alpha Math Input (v=3 memaksa browser muat versi terbaru) -->
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=3) }}" />
@@ -124,7 +134,7 @@
             <button type="button" class="wa-ptab" data-tab="aljabar" role="tab" aria-selected="false" title="Aljabar, Pecahan &amp; Kurung">( )</button>
             <button type="button" class="wa-ptab" data-tab="trig" role="tab" aria-selected="false" title="Fungsi Trigonometri">∿</button>
             <button type="button" class="wa-ptab" data-tab="konstanta" role="tab" aria-selected="false" title="Konstanta &amp; Sudut Istimewa">αω</button>
-            <button type="button" class="wa-ptab" data-tab="lainnya" role="tab" aria-selected="false" title="Logaritma, Eksponen &amp; Template Cepat">•••</button>
+            <button type="button" class="wa-ptab" data-tab="lainnya" role="tab" aria-selected="false" title="Template Cepat Limit">•••</button>
           </div>
         </div>
 
@@ -138,7 +148,7 @@
           <div class="wa-preview-left">
             <span class="wa-preview-label">Ekspresi SymPy:</span>
             <code id="live-sympy-preview">lim x → 0</code>
-            <span id="live-mode-badge" class="wa-route-badge">Limit Trigonometri</span>
+            <span id="live-mode-badge" class="wa-route-badge">Limit Hingga &amp; Trigonometri</span>
           </div>
           <span class="wa-preview-hint">Tab / panah untuk pindah kotak · Enter untuk hitung</span>
         </div>
@@ -200,7 +210,7 @@
           <div class="pod-header">
             <span class="pod-title">Input interpretation</span>
             <div class="pod-actions">
-              <span id="result-jenis" class="pod-tag">Limit Trigonometri</span>
+              <span id="result-jenis" class="pod-tag">Limit Hingga &amp; Trigonometri</span>
             </div>
           </div>
           <div class="pod-body math-pod-body">
@@ -324,6 +334,6 @@
     <p>Disusun oleh <strong>Kelompok 1</strong></p>
   </footer>
 
-  <script src="{{ url_for('static', filename='js/app.js', v=3) }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js', v=4) }}"></script>
 </body>
 </html>
