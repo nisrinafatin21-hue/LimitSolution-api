@@ -13,6 +13,7 @@ from core import (
     selesaikan_limit_trigonometri,
     validasi_variabel,
 )
+from core.input_natural import adalah_titik_tak_hingga, uraikan_input_natural
 from data import (
     CONTOH_LIMIT_TAK_HINGGA,
     CONTOH_LIMIT_TRIGONOMETRI,
@@ -78,8 +79,15 @@ def api_solve():
     ekspresi = _teks_payload(payload, "ekspresi", "")
     variabel = _teks_payload(payload, "variabel", "x") or "x"
 
-    default_titik = "oo" if jenis == "tak_hingga" else "0"
-    titik = _teks_payload(payload, "titik", default_titik)
+    natural = uraikan_input_natural(ekspresi)
+    if natural is not None:
+        ekspresi = natural["ekspresi"]
+        variabel = natural["variabel"] or variabel
+        titik = natural["titik"]
+        jenis = "tak_hingga" if adalah_titik_tak_hingga(titik) else "trigonometri"
+    else:
+        default_titik = "oo" if jenis == "tak_hingga" else "0"
+        titik = _teks_payload(payload, "titik", default_titik)
 
     if not ekspresi:
         return (

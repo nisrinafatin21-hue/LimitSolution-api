@@ -266,6 +266,154 @@ class TestKasusKhusus(unittest.TestCase):
             judul.index("Substitusi nilai tak hingga"),
         )
 
+    def test_langkah_menggunakan_aturan_dasar_pecahan_dan_akar(self) -> None:
+        hasil = selesaikan_limit_tak_hingga(
+            "(-x + sqrt(x^2 + 6x))/(-x/(x+2) + (2x+1)/(x+1))",
+            titik_str="oo",
+            variabel_str="x",
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "3"))
+        judul = [langkah["judul"] for langkah in hasil["langkah"]]
+        self.assertIn("Samakan penyebut pada bagian penyebut", judul)
+        self.assertIn("Kalikan dengan bentuk sekawan", judul)
+        self.assertIn("Sederhanakan hasil perkalian sekawan", judul)
+        self.assertLess(
+            judul.index("Samakan penyebut pada bagian penyebut"),
+            judul.index("Kalikan dengan bentuk sekawan"),
+        )
+        self.assertLess(
+            judul.index("Kalikan dengan bentuk sekawan"),
+            judul.index("Substitusi nilai tak hingga"),
+        )
+        for langkah in hasil["langkah"]:
+            self.assertNotIn("\\", langkah["penjelasan"])
+
+    def test_langkah_pecahan_menyamakan_penyebut_terlebih_dahulu(self) -> None:
+        hasil = selesaikan_limit_tak_hingga(
+            "1/x + 2/(x+1)", titik_str="oo", variabel_str="x"
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "0"))
+        self.assertEqual(hasil["langkah"][0]["judul"], "Samakan penyebut pecahan")
+
+    def test_langkah_dua_selisih_akar_pembilang_dan_penyebut(self) -> None:
+        hasil = selesaikan_limit_tak_hingga(
+            "(sqrt(4x^2+3x-2)-sqrt(4x^2-5x+1))/(sqrt(9x^2+x)-3x)",
+            titik_str="oo",
+            variabel_str="x",
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "12"))
+        judul = [langkah["judul"] for langkah in hasil["langkah"]]
+        self.assertIn("Kalikan pembilang dengan bentuk sekawan", judul)
+        self.assertIn("Kalikan penyebut dengan bentuk sekawan", judul)
+        self.assertLess(
+            judul.index("Kalikan pembilang dengan bentuk sekawan"),
+            judul.index("Kalikan penyebut dengan bentuk sekawan"),
+        )
+        self.assertIn("Substitusi nilai tak hingga", judul)
+
+    def test_langkah_limit_tak_hingga_trigonometri_terbatas(self) -> None:
+        kasus = [
+            ("sin(x)/x", "0"),
+            ("(2x + sin(x))/x", "2"),
+            ("(3x + sin(2x))/(x + cos(x))", "3"),
+            ("(sin(x) + cos(x))/x", "0"),
+        ]
+        for ekspresi, harapan in kasus:
+            with self.subTest(ekspresi=ekspresi):
+                hasil = selesaikan_limit_tak_hingga(
+                    ekspresi, titik_str="oo", variabel_str="x"
+                )
+                self.assertTrue(hasil["berhasil"], hasil["error"])
+                self.assertTrue(_samakan_hasil(hasil["hasil_teks"], harapan))
+                judul = [langkah["judul"] for langkah in hasil["langkah"]]
+                self.assertGreaterEqual(len(judul), 5)
+                self.assertIn("Identifikasi suku dominan dan suku trigonometri terbatas", judul)
+                self.assertIn("Bagi pembilang dan penyebut dengan x", judul)
+                self.assertIn("Terapkan Teorema Apit pada suku trigonometri", judul)
+                self.assertIn("Substitusi nilai tak hingga", judul)
+                self.assertEqual(judul[-1], "Hasil akhir")
+                for langkah in hasil["langkah"]:
+                    self.assertNotIn("\\", langkah["penjelasan"])
+
+                langkah_apit = next(
+                    langkah
+                    for langkah in hasil["langkah"]
+                    if langkah["judul"] == "Terapkan Teorema Apit pada suku trigonometri"
+                )
+                self.assertIn(r"\longrightarrow 0", langkah_apit["rumus_latex"])
+                if "cos(x)" in ekspresi and "sin(2x)" not in ekspresi:
+                    self.assertIn(r"\frac{2}{\left|{x}\right|}", langkah_apit["rumus_latex"])
+
+    def test_langkah_trig_tak_hingga_substitusi_resiprokal(self) -> None:
+        kasus = [
+            ("x*sin(1/x)", "1"),
+            ("sin(1/x)", "0"),
+            ("x^2*(1 - cos(1/x))", "1/2"),
+        ]
+        for ekspresi, harapan in kasus:
+            with self.subTest(ekspresi=ekspresi):
+                hasil = selesaikan_limit_tak_hingga(
+                    ekspresi, titik_str="oo", variabel_str="x"
+                )
+                self.assertTrue(hasil["berhasil"], hasil["error"])
+                self.assertTrue(_samakan_hasil(hasil["hasil_teks"], harapan))
+                judul = [langkah["judul"] for langkah in hasil["langkah"]]
+                self.assertEqual(judul[0], "Substitusi balik u = 1/x")
+                self.assertGreaterEqual(len(judul), 3)
+                self.assertEqual(judul[-1], "Hasil akhir")
+                for langkah in hasil["langkah"]:
+                    self.assertNotIn("\\", langkah["penjelasan"])
+
+    def test_langkah_trig_tak_hingga_osilasi(self) -> None:
+        hasil_cos = selesaikan_limit_tak_hingga("cos(x)", titik_str="oo", variabel_str="x")
+        self.assertTrue(hasil_cos["berhasil"], hasil_cos["error"])
+        self.assertIn("berosilasi", hasil_cos["hasil_teks"].lower())
+        judul = [langkah["judul"] for langkah in hasil_cos["langkah"]]
+        self.assertEqual(judul[0], "Analisis osilasi fungsi trigonometri")
+        self.assertIn("Bandingkan nilai pada dua barisan menuju tak hingga", judul)
+        self.assertIn("Simpulkan limit tidak ada", judul)
+        self.assertEqual(judul[-1], "Hasil akhir")
+        self.assertGreaterEqual(len(judul), 4)
+        langkah_barisan = next(
+            langkah
+            for langkah in hasil_cos["langkah"]
+            if langkah["judul"] == "Bandingkan nilai pada dua barisan menuju tak hingga"
+        )
+        self.assertIn(r"f(x_n) \to 1", langkah_barisan["rumus_latex"])
+        self.assertIn(r"f(y_n) \to 0", langkah_barisan["rumus_latex"])
+
+        hasil_unbounded = selesaikan_limit_tak_hingga(
+            "x*cos(x)", titik_str="oo", variabel_str="x"
+        )
+        self.assertTrue(hasil_unbounded["berhasil"], hasil_unbounded["error"])
+        self.assertEqual(hasil_unbounded["hasil_teks"], "Tidak ada (berosilasi tanpa batas)")
+        self.assertNotIn("Piecewise", hasil_unbounded["hasil_latex"])
+        self.assertNotIn("nan", hasil_unbounded["hasil_latex"].lower())
+        judul_unbounded = [langkah["judul"] for langkah in hasil_unbounded["langkah"]]
+        self.assertIn("Bandingkan nilai pada dua barisan menuju tak hingga", judul_unbounded)
+        self.assertGreaterEqual(len(judul_unbounded), 4)
+        for langkah in hasil_unbounded["langkah"]:
+            self.assertNotIn("\\", langkah["penjelasan"])
+
+    def test_langkah_limit_hingga_akar_menggunakan_sekawan(self) -> None:
+        hasil = selesaikan_limit_trigonometri(
+            "(sqrt(x+1)-1)/x", titik_str="0", variabel_str="x"
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "1/2"))
+        judul = [langkah["judul"] for langkah in hasil["langkah"]]
+        self.assertIn("Kalikan dengan bentuk sekawan", judul)
+        self.assertIn("Sederhanakan hasil perkalian sekawan", judul)
+        self.assertLess(
+            judul.index("Uji substitusi langsung"),
+            judul.index("Kalikan dengan bentuk sekawan"),
+        )
+        for langkah in hasil["langkah"]:
+            self.assertNotIn("\\", langkah["penjelasan"])
+
     def test_input_tidak_valid_mengembalikan_berhasil_false(self) -> None:
         hasil_trig = selesaikan_limit_trigonometri("eval(x)", titik_str="0", variabel_str="x")
         self.assertFalse(hasil_trig["berhasil"])

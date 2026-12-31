@@ -62,6 +62,78 @@ class TestApiSolve(unittest.TestCase):
         self.assertEqual(resp_log.status_code, 400)
         self.assertFalse(resp_log.get_json()["berhasil"])
 
+    def test_soal_latex_mempertahankan_bentuk_input_math(self) -> None:
+        resp = self.client.post(
+            "/api/solve",
+            json={
+                "jenis": "tak_hingga",
+                "ekspresi": (
+                    "((sqrt(4x^(2)+3x-2)-sqrt(4x^(2)-5x+1))"
+                    "/(sqrt(9x^(2)+x)-3x))"
+                ),
+                "titik": "oo",
+                "variabel": "x",
+            },
+        )
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(data["berhasil"])
+        self.assertEqual(data["hasil_teks"], "12")
+        self.assertIn(r"4 x^{2}", data["soal_latex"])
+        self.assertIn(r"9 x^{2}", data["soal_latex"])
+        self.assertNotIn(r"\left(4 x\right)^{2}", data["soal_latex"])
+        self.assertIn(r"4 x^{2}", data["langkah"][-1]["rumus_latex"])
+        self.assertIn("= 12", data["langkah"][-1]["rumus_latex"])
+
+    def test_kurung_eksplisit_pada_input_math_tetap_dihormati(self) -> None:
+        resp = self.client.post(
+            "/api/solve",
+            json={
+                "jenis": "tak_hingga",
+                "ekspresi": (
+                    "((sqrt(((4x)^(2))+3x-2)-sqrt(((4x)^(2))-5x+1))"
+                    "/(sqrt(((9x)^(2))+x)-3x))"
+                ),
+                "titik": "oo",
+                "variabel": "x",
+            },
+        )
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(data["berhasil"])
+        self.assertEqual(data["hasil_teks"], "0")
+        self.assertIn(r"\left(4 x\right)^{2}", data["soal_latex"])
+        self.assertIn(r"\left(9 x\right)^{2}", data["soal_latex"])
+
+    def test_frasa_limit_bahasa_inggris_dipahami(self) -> None:
+        resp = self.client.post(
+            "/api/solve",
+            json={
+                "ekspresi": (
+                    "limit as x approaches infinity of "
+                    "(sqrt(4x^2 + 3x - 2) - sqrt(4x^2 - 5x + 1)) / "
+                    "(sqrt(9x^2 + x) - 3x)"
+                ),
+            },
+        )
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(data["berhasil"])
+        self.assertEqual(data["hasil_teks"], "12")
+
+    def test_frasa_limit_of_expr_as_var_approaches(self) -> None:
+        resp = self.client.post(
+            "/api/solve",
+            json={
+                "ekspresi": "limit of sin(t)/t as t approaches 0",
+                "jenis": "tak_hingga",
+            },
+        )
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(data["berhasil"])
+        self.assertEqual(data["hasil_teks"], "1")
+
     def test_permintaan_terlalu_besar_ditolak(self) -> None:
         resp = self.client.post(
             "/api/solve",

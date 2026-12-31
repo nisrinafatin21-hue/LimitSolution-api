@@ -280,8 +280,18 @@
           const e = serializeSeq(node.exp).trim();
           if (!b && !e) continue;
           if (!b) continue;
-          if (!e) parts.push(`(${b})`);
-          else parts.push(`((${b})^(${e}))`);
+          if (!e) {
+            parts.push(`(${b})`);
+          } else {
+            const koefVar = b.match(/^([+-]?\d+(?:[.,]\d+)?)\s*([a-zA-Z])$/);
+            if (koefVar) {
+              parts.push(`${koefVar[1]}${koefVar[2]}^(${e})`);
+            } else if (/^[a-zA-Z]$/.test(b)) {
+              parts.push(`${b}^(${e})`);
+            } else {
+              parts.push(`((${b})^(${e}))`);
+            }
+          }
         } else if (node.type === "sup") {
           const e = serializeSeq(node.exp).trim();
           if (!e) continue;
@@ -591,8 +601,44 @@
       return normalizeSeq(nodes);
     }
 
+    function normalisasiTitikNatural(teks) {
+      const nilai = String(teks || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const khusus = {
+        "infinity": "oo",
+        "positive infinity": "oo",
+        "plus infinity": "oo",
+        "negative infinity": "-oo",
+        "minus infinity": "-oo",
+        "tak hingga": "oo",
+        "positif tak hingga": "oo",
+        "negatif tak hingga": "-oo",
+        "minus tak hingga": "-oo",
+        "positive oo": "oo",
+        "negative oo": "-oo",
+        "plus oo": "oo",
+        "minus oo": "-oo",
+      };
+      if (Object.prototype.hasOwnProperty.call(khusus, nilai)) return khusus[nilai];
+      return nilai
+        .replace(/\binfinity\b/g, "oo")
+        .replace(/\b(?:positive|plus)\s+oo\b/g, "oo")
+        .replace(/\b(?:negative|minus)\s+oo\b/g, "-oo")
+        .replace(/[\u2212\u2013]/g, "-")
+        .replace(/\u221e/g, "oo")
+        .replace(/^-\s+oo$/, "-oo")
+        .replace(/\s+/g, "");
+    }
+
     function parseInputNatural(rawTeks) {
       const teks = (rawTeks || "").trim();
+      const mAsVarOf = teks.match(/^(?:limit|lim)\s+as\s+([a-zA-Z])\s+(?:approaches(?:\s+to)?|goes\s+to|tends\s+to|tends?\s+toward(?:s)?)\s+(.+?)\s+of\s+(.+)$/i);
+      if (mAsVarOf) {
+        return { ekspresi: mAsVarOf[3].trim(), variabel: mAsVarOf[1].toLowerCase(), titik: normalisasiTitikNatural(mAsVarOf[2]) };
+      }
+      const mOfExprAsVar = teks.match(/^(?:limit|lim)\s+(?:of\s+)?(.+?)\s+as\s+([a-zA-Z])\s+(?:approaches(?:\s+to)?|goes\s+to|tends\s+to|tends?\s+toward(?:s)?)\s+(.+)$/i);
+      if (mOfExprAsVar) {
+        return { ekspresi: mOfExprAsVar[1].trim(), variabel: mOfExprAsVar[2].toLowerCase(), titik: normalisasiTitikNatural(mOfExprAsVar[3]) };
+      }
       const mAs = teks.match(/^(?:limit|lim)\s+(.+?)\s+as\s+([a-zA-Z])\s*(?:->|→)\s*([^\s,]+)\s*$/i);
       if (mAs) {
         return { ekspresi: mAs[1].trim(), variabel: mAs[2].toLowerCase(), titik: mAs[3].trim() };
@@ -1570,7 +1616,7 @@
       el.titik.value = "0";
       el.variabel.value = "x";
       el.nlInput.value = "";
-      rootNodes = [{ id: uid("f"), type: "frac", num: mkSeq(""), den: mkSeq("") }];
+      rootNodes = mkSeq("");
       if (currentMode === "math") {
         renderEditor();
         if (slotOrder[0]) focusSlot(slotOrder[0]);
@@ -1724,7 +1770,7 @@
     });
 
     // Tampilan awal: pecahan kosong [biru] / [kuning] seperti tangkapan layar
-    rootNodes = [{ id: uid("f"), type: "frac", num: mkSeq(""), den: mkSeq("") }];
+    rootNodes = mkSeq("");
     renderPaletteButtons("utama");
     renderEditor();
     if (slotOrder[0]) setActiveSlotVisual(slotOrder[0]);

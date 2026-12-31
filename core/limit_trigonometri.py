@@ -6,6 +6,7 @@ import sympy as sp
 from sympy.calculus.util import AccumBounds
 
 from .parser import parse_ekspresi, parse_nilai_pendekatan
+from .tampilan_input import buat_soal_latex_asli
 
 
 def _di_luar_bilangan_real(nilai: sp.Expr) -> bool:
@@ -23,6 +24,36 @@ def _buat_langkah(judul: str, penjelasan: str, rumus_latex: str) -> Dict[str, st
         "penjelasan": penjelasan,
         "rumus_latex": rumus_latex,
     }
+
+
+def _teks_expr(expr: sp.Expr) -> str:
+    """Representasi teks biasa yang mudah dibaca untuk penjelasan langkah."""
+    return sp.sstr(expr).replace("**", "^").replace("*", "·")
+
+
+def _teks_titik(titik: sp.Expr) -> str:
+    """Representasi teks titik pendekatan untuk penjelasan langkah."""
+    if titik is sp.oo:
+        return "∞"
+    if titik is -sp.oo:
+        return "−∞"
+    teks = _teks_expr(titik).replace("pi", "π")
+    if teks.startswith("-"):
+        teks = "−" + teks[1:]
+    return teks
+
+
+def _langkah_hasil_akhir(
+    soal_latex: str,
+    hasil_latex: str,
+    hasil_teks: str,
+) -> Dict[str, str]:
+    return _buat_langkah(
+        "Hasil akhir",
+        "Semua manipulasi trigonometri dan evaluasi pada langkah-langkah sebelumnya telah selesai. "
+        f"Jadi, nilai limit fungsi tersebut adalah {hasil_teks}.",
+        rf"\boxed{{{soal_latex} = {hasil_latex}}}",
+    )
 
 
 def _format_hasil(nilai: sp.Expr) -> Tuple[str, str]:
@@ -74,6 +105,17 @@ def _cek_bentuk_nol_per_nol(num: sp.Expr, den: sp.Expr, var: sp.Symbol, titik: s
     return n_val == 0 and d_val == 0
 
 
+def _adalah_bentuk_pecahan_bertingkat(expr: sp.Expr, var: sp.Symbol) -> bool:
+    """True jika expr adalah penjumlahan/pengurangan dari sedikitnya dua pecahan."""
+    if not isinstance(expr, sp.Add):
+        return False
+    jumlah_pecahan = 0
+    for suku in expr.args:
+        if suku.has(var) and sp.fraction(suku)[1] != 1:
+            jumlah_pecahan += 1
+    return jumlah_pecahan >= 2
+
+
 def _ganti_identitas_cos(expr: sp.Expr) -> Tuple[sp.Expr, Optional[str]]:
     """Menerapkan identitas trigonometri umum untuk bentuk 0/0 yang memuat cos."""
     a = sp.Wild("a")
@@ -98,8 +140,8 @@ def _ganti_identitas_cos(expr: sp.Expr) -> Tuple[sp.Expr, Optional[str]]:
                     u = suku_cos_pos[0].args[0]
                     v = suku_cos_neg[0].args[0]
                     penjelasan.append(
-                        f"Gunakan identitas selisih kosinus: cos(A) - cos(B) = -2 sin((A+B)/2) sin((A-B)/2) "
-                        f"untuk cos({sp.latex(u)}) - cos({sp.latex(v)})."
+                        f"Bentuk khusus cos({_teks_expr(u)}) - cos({_teks_expr(v)}) diubah dulu dengan "
+                        "identitas selisih kosinus: cos(A) - cos(B) = -2 sin((A+B)/2) sin((A-B)/2)."
                     )
                     return -2 * sp.sin((u + v) / 2) * sp.sin((u - v) / 2)
 
@@ -111,7 +153,9 @@ def _ganti_identitas_cos(expr: sp.Expr) -> Tuple[sp.Expr, Optional[str]]:
                         if cocok:
                             u = cocok[a]
                             penjelasan.append(
-                                f"Gunakan identitas setengah sudut: 1 - cos({sp.latex(u)}) = 2 sin²({sp.latex(u / 2)})."
+                                f"Bentuk khusus 1 - cos({_teks_expr(u)}) diubah dulu dengan identitas "
+                                f"setengah sudut: 1 - cos({_teks_expr(u)}) = "
+                                f"2 sin²({_teks_expr(sp.simplify(u / 2))})."
                             )
                             return 2 * sp.sin(u / 2) ** 2
                     if -1 in node.args:
@@ -120,7 +164,9 @@ def _ganti_identitas_cos(expr: sp.Expr) -> Tuple[sp.Expr, Optional[str]]:
                         if cocok:
                             u = cocok[a]
                             penjelasan.append(
-                                f"Gunakan identitas setengah sudut: cos({sp.latex(u)}) - 1 = -2 sin²({sp.latex(u / 2)})."
+                                f"Bentuk khusus cos({_teks_expr(u)}) - 1 diubah dulu dengan identitas "
+                                f"setengah sudut: cos({_teks_expr(u)}) - 1 = "
+                                f"-2 sin²({_teks_expr(sp.simplify(u / 2))})."
                             )
                             return -2 * sp.sin(u / 2) ** 2
             return node
@@ -134,7 +180,8 @@ def _ganti_identitas_cos(expr: sp.Expr) -> Tuple[sp.Expr, Optional[str]]:
             if cocok:
                 u = cocok[a]
                 penjelasan.append(
-                    f"Gunakan identitas Pythagoras: 1 - cos²({sp.latex(u)}) = sin²({sp.latex(u)})."
+                    f"Bentuk khusus 1 - cos²({_teks_expr(u)}) diubah dulu dengan identitas Pythagoras: "
+                    f"1 - cos²({_teks_expr(u)}) = sin²({_teks_expr(u)})."
                 )
                 return sp.sin(u) ** 2
         return node
@@ -192,6 +239,118 @@ def _bisa_pakai_ekuivalensi_sin_tan(
     return n_baru, d_baru, hasil
 
 
+def _ekstrak_selisih_akar_hingga(
+    expr: sp.Expr,
+    var: sp.Symbol,
+) -> Optional[Tuple[sp.Expr, sp.Expr]]:
+    """Mencari bentuk A - B dengan tanda suku apa adanya untuk limit hingga."""
+    if not isinstance(expr, sp.Add):
+        return None
+    suku_pos: List[sp.Expr] = []
+    suku_neg: List[sp.Expr] = []
+    for suku in expr.args:
+        koef, _ = suku.as_coeff_Mul()
+        if koef.is_negative:
+            suku_neg.append(-suku)
+        else:
+            suku_pos.append(suku)
+    if suku_pos and suku_neg:
+        a = sp.Add(*suku_pos)
+        b = sp.Add(*suku_neg)
+        if a.has(sp.Pow, lambda n: n.exp == sp.Rational(1, 2)) or b.has(
+            sp.Pow, lambda n: n.exp == sp.Rational(1, 2)
+        ):
+            return a, b
+    return None
+
+
+def _langkah_sekawan_hingga(
+    num: sp.Expr,
+    den: sp.Expr,
+    var: sp.Symbol,
+    titik: sp.Expr,
+    hasil_latex: str,
+    soal_latex: str,
+    hasil_teks: str,
+) -> Optional[List[Dict[str, str]]]:
+    """Langkah merasionalisasi selisih akar untuk bentuk 0/0 di titik berhingga."""
+    pasangan_num = _ekstrak_selisih_akar_hingga(num, var)
+    pasangan_den = _ekstrak_selisih_akar_hingga(den, var)
+    if pasangan_num is not None:
+        a, b = pasangan_num
+        letak = "pembilang"
+    elif pasangan_den is not None:
+        a, b = pasangan_den
+        letak = "penyebut"
+    else:
+        return None
+
+    try:
+        if sp.simplify((a - b).subs(var, titik)) != 0:
+            return None
+    except Exception:
+        return None
+
+    sekawan = a + b
+    a2b2 = sp.expand(a**2 - b**2)
+    if letak == "pembilang":
+        num_s = a2b2
+        den_s = sp.Mul(den, sekawan)
+        intermediate_latex = rf"\frac{{{sp.latex(num_s)}}}{{{sp.latex(den_s)}}}"
+    else:
+        num_s = sp.Mul(num, sekawan)
+        den_s = a2b2
+        intermediate_latex = rf"\frac{{{sp.latex(num_s)}}}{{{sp.latex(den_s)}}}"
+
+    try:
+        rasio = sp.cancel(num_s / den_s)
+        nilai = sp.simplify(rasio.subs(var, titik))
+    except Exception:
+        return None
+    if not getattr(nilai, "is_finite", False) or nilai in (sp.nan, sp.zoo):
+        return None
+
+    var_latex = sp.latex(var)
+    titik_latex = sp.latex(titik)
+    titik_teks = _teks_titik(titik)
+    return [
+        _buat_langkah(
+            "Kalikan dengan bentuk sekawan",
+            f"Substitusi langsung menghasilkan 0/0 karena {letak} memuat selisih akar "
+            f"{_teks_expr(a - b)} yang bernilai 0 di {var} = {titik_teks}. Sesuai aturan dasar "
+            "limit untuk bentuk akar, kalikan pembilang dan penyebut dengan sekawan A + B, yaitu "
+            f"{_teks_expr(sekawan)}. Perkalian dengan bentuk yang sama pada pembilang dan penyebut "
+            "tidak mengubah nilai limit. Langkah berikutnya adalah menyederhanakan hasilnya dengan "
+            "identitas (A − B)(A + B) = A² − B².",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}} "
+            rf"\cdot \frac{{{sp.latex(sekawan)}}}{{{sp.latex(sekawan)}}}",
+        ),
+        _buat_langkah(
+            "Sederhanakan hasil perkalian sekawan",
+            f"Gunakan identitas (A − B)(A + B) = A² − B². Bagian {letak} yang memuat selisih akar "
+            f"menjadi {_teks_expr(a2b2)}, sedangkan bagian lainnya memuat sekawan "
+            f"{_teks_expr(sekawan)}. Faktor yang sama pada pembilang dan penyebut akan dicoret pada "
+            "langkah berikutnya.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} {intermediate_latex}",
+        ),
+        _buat_langkah(
+            "Sederhanakan bentuk hasil sekawan",
+            f"Coret faktor yang sama pada pembilang dan penyebut. Bentuk limit menjadi "
+            f"{_teks_expr(rasio)} sehingga tidak lagi berupa bentuk tak tentu 0/0. Langkah "
+            "berikutnya adalah mensubstitusikan nilai {var} = {titik_teks} secara langsung.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} {sp.latex(rasio)}",
+        ),
+        _buat_langkah(
+            "Substitusi langsung",
+            f"Substitusikan {var} = {titik_teks} ke bentuk yang sudah disederhanakan. Hasilnya "
+            f"adalah bilangan terdefinisi {hasil_teks}, sehingga limitnya dapat ditentukan. "
+            "Langkah terakhir adalah menuliskan kesimpulan.",
+            rf"\lim_{{{var_latex} \to {titik_latex}}} {sp.latex(rasio)} = {sp.latex(nilai)}",
+        ),
+        _langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks),
+    ]
+
+
 def _langkah_lhopital(
     num: sp.Expr,
     den: sp.Expr,
@@ -204,6 +363,7 @@ def _langkah_lhopital(
     n_cur, d_cur = num, den
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
+    titik_teks = _teks_titik(titik)
 
     for i in range(1, maks_iterasi + 1):
         n_tur = sp.simplify(sp.diff(n_cur, var))
@@ -211,22 +371,40 @@ def _langkah_lhopital(
         if d_tur == 0:
             break
 
+        if i == 1:
+            proses = (
+                f"Substitusi langsung {var} = {titik_teks} menghasilkan bentuk tak tentu 0/0, sehingga "
+                "nilai limit belum dapat ditentukan. Oleh karena itu, gunakan Aturan L'Hôpital: turunkan "
+                f"pembilang dan penyebut masing-masing terhadap {var}."
+            )
+        else:
+            proses = (
+                f"Hasil turunan tahap {i - 1} masih menghasilkan bentuk tak tentu 0/0 ketika {var} = "
+                f"{titik_teks} disubstitusikan. Karena itu, Aturan L'Hôpital diterapkan kembali: turunkan "
+                f"pembilang dan penyebut hasil tahap sebelumnya terhadap {var}."
+            )
+
         langkah.append(
             _buat_langkah(
                 f"Terapkan Aturan L'Hôpital (tahap {i})",
-                f"Karena masih berbentuk 0/0, turunkan pembilang dan penyebut masing-masing terhadap {var}.",
+                f"{proses} Langkah berikutnya adalah mengevaluasi limit dari hasil turunan ini; bila masih "
+                "berbentuk 0/0, turunkan sekali lagi.",
                 rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(n_tur)}}}{{{sp.latex(d_tur)}}}",
             )
         )
 
         nilai = _substitusi_aman(n_tur / d_tur, var, titik)
         if nilai is not None:
+            n_nilai = sp.simplify(n_tur.subs(var, titik))
+            d_nilai = sp.simplify(d_tur.subs(var, titik))
+            teks_nilai = _teks_expr(nilai)
             langkah.append(
                 _buat_langkah(
                     "Substitusi langsung hasil turunan",
-                    f"Substitusikan {var} = {titik_latex} ke hasil turunan.",
-                    rf"\frac{{{sp.latex(sp.simplify(n_tur.subs(var, titik)))}}}"
-                    rf"{{{sp.latex(sp.simplify(d_tur.subs(var, titik)))}}} = {sp.latex(nilai)}",
+                    f"Substitusikan {var} = {titik_teks} ke hasil turunan tahap {i}. Hasilnya bukan lagi "
+                    f"bentuk tak tentu, sehingga proses dapat dihentikan dan diperoleh nilai {teks_nilai}. "
+                    f"Jadi, nilai limit fungsi tersebut adalah {teks_nilai}.",
+                    rf"\boxed{{\frac{{{sp.latex(n_nilai)}}}{{{sp.latex(d_nilai)}}} = {sp.latex(nilai)}}}",
                 )
             )
             return langkah
@@ -260,7 +438,10 @@ def selesaikan_limit_trigonometri(
 
     var_latex = sp.latex(var)
     titik_latex = sp.latex(titik)
-    soal_latex = rf"\lim_{{{var_latex} \to {titik_latex}}} \left({sp.latex(expr)}\right)"
+    titik_teks = _teks_titik(titik)
+    soal_latex = buat_soal_latex_asli(
+        ekspresi_str, var_latex, titik_latex
+    ) or rf"\lim_{{{var_latex} \to {titik_latex}}} \left({sp.latex(expr)}\right)"
 
     # Periksa limit kiri dan kanan untuk mendeteksi limit dua arah yang tidak ada
     try:
@@ -277,13 +458,17 @@ def selesaikan_limit_trigonometri(
                 langkah = [
                     _buat_langkah(
                         "Periksa limit kiri dan limit kanan",
-                        f"Untuk memastikan limit di {var} = {titik_latex} ada, bandingkan nilai pendekatan dari kiri dan kanan.",
+                        f"Untuk memastikan apakah limit di {var} = {titik_teks} ada, hitung nilai pendekatan "
+                        "dari kiri dan dari kanan secara terpisah. Jika kedua nilai tersebut berbeda, limit "
+                        "dua arah tidak ada. Hasil perbandingan keduanya ditunjukkan pada rumus di bawah; "
+                        "langkah berikutnya adalah menyimpulkan hasil perbandingan tersebut.",
                         rf"\lim_{{{var_latex} \to {titik_latex}^-}} = {kr_latex}, \quad "
                         rf"\lim_{{{var_latex} \to {titik_latex}^+}} = {kn_latex}",
                     ),
                     _buat_langkah(
                         "Kesimpulan",
-                        f"Karena limit kiri ({kr_teks}) ≠ limit kanan ({kn_teks}), maka limit dua arah tidak ada.",
+                        f"Karena limit kiri ({kr_teks}) berbeda dengan limit kanan ({kn_teks}), kedua sisi "
+                        "tidak menuju nilai yang sama. Jadi, limit dua arah fungsi tersebut tidak ada.",
                         r"\text{Limit tidak ada}",
                     ),
                 ]
@@ -327,7 +512,7 @@ def selesaikan_limit_trigonometri(
             "langkah": [],
             "error": (
                 "Limit berada di luar domain bilangan real karena menghasilkan bilangan kompleks. "
-                f"Periksa kembali domain fungsi dan nilai pendekatan {var_latex} → {titik_latex}."
+                f"Periksa kembali domain fungsi dan nilai pendekatan {var} → {titik_teks}."
             ),
         }
 
@@ -339,7 +524,9 @@ def selesaikan_limit_trigonometri(
             langkah.append(
                 _buat_langkah(
                     "Evaluasi perilaku osilasi",
-                    f"Saat {var} → {titik_latex}, fungsi trigonometri terus berosilasi dan tidak menuju satu nilai tertentu.",
+                    f"Saat {var} → {titik_teks}, fungsi trigonometri terus berosilasi di antara nilai-nilai "
+                    "yang terbatas sehingga tidak pernah menuju satu nilai tertentu. Nilai limit karena itu "
+                    "tidak ada. Langkah terakhir adalah menuliskan kesimpulan.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             )
@@ -347,10 +534,13 @@ def selesaikan_limit_trigonometri(
             langkah.append(
                 _buat_langkah(
                     "Evaluasi limit saat menuju tak hingga",
-                    "Gunakan sifat keterbatasan fungsi trigonometri (-1 ≤ sin, cos ≤ 1) atau penyederhanaan simbolik.",
+                    f"Gunakan sifat keterbatasan fungsi trigonometri (−1 ≤ sin, cos ≤ 1) dan penyederhanaan "
+                    f"simbolik untuk menentukan perilaku fungsi saat {var} → {titik_teks}. Diperoleh nilai "
+                    f"limit {hasil_teks}. Langkah terakhir adalah menuliskan kesimpulan.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             )
+        langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
         return {
             "berhasil": True,
             "jenis": "Limit Hingga & Trigonometri",
@@ -369,11 +559,13 @@ def selesaikan_limit_trigonometri(
             langkah.append(
                 _buat_langkah(
                     "Substitusi langsung",
-                    f"Substitusikan {var} = {titik_latex} langsung ke dalam fungsi. "
-                    "Karena tidak menghasilkan bentuk tak tentu (0/0), nilainya langsung diperoleh.",
+                    f"Substitusikan {var} = {titik_teks} langsung ke dalam fungsi. Nilai yang diperoleh "
+                    "merupakan bilangan terdefinisi, bukan bentuk tak tentu 0/0, sehingga limit dapat "
+                    "langsung dihitung dari hasil substitusi. Langkah terakhir adalah menuliskan kesimpulan.",
                     rf"{eksp_sub_latex} = {hasil_latex}",
                 )
             )
+            langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
             return {
                 "berhasil": True,
                 "jenis": "Limit Hingga & Trigonometri",
@@ -386,16 +578,47 @@ def selesaikan_limit_trigonometri(
 
     # 2. Pecah menjadi pembilang dan penyebut
     num, den = sp.fraction(sp.together(expr))
+    if den != 1 and _adalah_bentuk_pecahan_bertingkat(expr, var):
+        langkah.append(
+            _buat_langkah(
+                "Samakan penyebut pecahan",
+                "Bentuk soal berupa penjumlahan/pengurangan beberapa pecahan trigonometri. Sesuai "
+                "aturan dasar limit, samakan penyebutnya terlebih dahulu sehingga menjadi satu "
+                "pecahan. Setelah menjadi satu pecahan, bentuk khusus diubah dengan identitas "
+                "trigonometri lalu diselesaikan memakai rumus dasar limit trigonometri. Bentuk hasil "
+                "penyamaan penyebut ditunjukkan pada rumus berikut.",
+                rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}}",
+            )
+        )
     if _cek_bentuk_nol_per_nol(num, den, var, titik):
         langkah.append(
             _buat_langkah(
                 "Uji substitusi langsung",
-                f"Saat {var} = {titik_latex} disubstitusikan pada bentuk pecahan, pembilang = 0 dan penyebut = 0. "
-                "Ini merupakan bentuk tak tentu 0/0 sehingga perlu manipulasi trigonometri atau aljabar.",
+                f"Substitusi langsung {var} = {titik_teks} membuat pembilang bernilai 0 dan penyebut juga "
+                "bernilai 0. Bentuk 0/0 adalah bentuk tak tentu, sehingga nilai limit tidak dapat diperoleh "
+                "hanya dengan mengganti variabel. Langkah berikutnya adalah mengubah bentuk khusus "
+                "terlebih dahulu dengan identitas trigonometri, lalu menyelesaikannya memakai rumus "
+                "dasar limit trigonometri seperti lim (u → 0) sin(u)/u = 1 dan tan(u)/u = 1; bila belum "
+                "cukup, Aturan L'Hôpital akan digunakan.",
                 rf"\lim_{{{var_latex} \to {titik_latex}}} \frac{{{sp.latex(num)}}}{{{sp.latex(den)}}} "
                 r"\longrightarrow \frac{0}{0} \; (\text{tak tentu})",
             )
         )
+
+        langkah_sekawan = _langkah_sekawan_hingga(
+            num, den, var, titik, hasil_latex, soal_latex, hasil_teks
+        )
+        if langkah_sekawan:
+            langkah.extend(langkah_sekawan)
+            return {
+                "berhasil": True,
+                "jenis": "Limit Hingga & Trigonometri",
+                "soal_latex": soal_latex,
+                "hasil_latex": hasil_latex,
+                "hasil_teks": hasil_teks,
+                "langkah": langkah,
+                "error": None,
+            }
 
         kerja_num, kerja_den, kerja_var = num, den, var
         titik_kerja = titik
@@ -406,12 +629,15 @@ def selesaikan_limit_trigonometri(
             num_shift = sp.simplify(sp.expand_trig(num.subs(var, u + titik)))
             den_shift = sp.simplify(sp.expand_trig(den.subs(var, u + titik)))
             if num_shift != num.subs(var, u + titik) or num.has(var - titik) or den.has(var - titik):
-                label_titik = f"({titik_latex})" if titik.is_negative else titik_latex
+                label_titik = f"({titik_teks})" if titik.is_negative else titik_teks
                 langkah.append(
                     _buat_langkah(
                         f"Substitusi pergeseran variabel {u} = {var} - {label_titik}",
-                        f"Misalkan {u} = {var} - {label_titik}, maka {var} = {u} + {label_titik} "
-                        f"dan saat {var} → {titik_latex}, berlaku {u} → 0.",
+                        f"Misalkan {u} = {var} - {label_titik}, maka {var} = {u} + {label_titik}. Saat "
+                        f"{var} → {titik_teks}, variabel baru {u} → 0. Substitusi ini mengubah titik limit "
+                        "menjadi 0 sehingga rumus dasar limit trigonometri dapat digunakan. Bentuk fungsi "
+                        "setelah pergeseran ditunjukkan pada rumus di bawah; langkah berikutnya adalah "
+                        f"menyederhanakan bentuk dalam {u} tersebut.",
                         rf"\lim_{{{sp.latex(u)} \to 0}} \frac{{{sp.latex(num_shift)}}}{{{sp.latex(den_shift)}}}",
                     )
                 )
@@ -428,7 +654,11 @@ def selesaikan_limit_trigonometri(
                 langkah.append(
                     _buat_langkah(
                         "Ubah tan menjadi sin/cos, faktorkan, lalu terapkan identitas",
-                        f"Ganti tan(u) = sin(u)/cos(u), samakan penyebut, faktorkan pembilang, lalu {info_extra}",
+                        "Bentuk khusus yang memuat tan diubah dulu dengan mengganti tan(u) = sin(u)/cos(u), "
+                        "lalu samakan penyebut pecahan yang terbentuk dan faktorkan pembilang. Setelah itu, "
+                        f"terapkan identitas trigonometri yang sesuai. {info_extra} Hasilnya adalah bentuk "
+                        "perkalian sinus dan kosinus seperti pada rumus di bawah. Langkah berikutnya adalah "
+                        "menerapkan rumus dasar limit trigonometri pada bentuk tersebut.",
                         rf"\lim_{{{sp.latex(kerja_var)} \to {sp.latex(titik_kerja)}}} "
                         rf"\frac{{{sp.latex(num_f_id)}}}{{{sp.latex(kerja_den * den_extra)}}}",
                     )
@@ -443,7 +673,10 @@ def selesaikan_limit_trigonometri(
             langkah.append(
                 _buat_langkah(
                     "Terapkan identitas trigonometri",
-                    penjelasan_id,
+                    f"{penjelasan_id} Dengan demikian bentuk khusus sudah diubah menjadi bentuk yang sesuai "
+                    "rumus dasar limit trigonometri, seperti terlihat pada rumus di bawah. Langkah "
+                    "berikutnya adalah menerapkan rumus dasar limit trigonometri pada bentuk tersebut; bila "
+                    "belum mencukupi, Aturan L'Hôpital akan dipakai.",
                     rf"\lim_{{{sp.latex(kerja_var)} \to {sp.latex(titik_kerja)}}} "
                     rf"\frac{{{sp.latex(num_baru)}}}{{{sp.latex(den_baru)}}}",
                 )
@@ -458,13 +691,19 @@ def selesaikan_limit_trigonometri(
                 langkah.append(
                     _buat_langkah(
                         "Terapkan sifat dasar limit trigonometri",
-                        f"Gunakan teorema lim (u → 0) sin(u)/u = 1 dan tan(u)/u = 1 "
-                        f"(serta substitusi faktor yang tidak nol di {kerja_var} = 0), "
-                        f"sehingga faktor sin(a{kerja_var}) dan tan(a{kerja_var}) ekuivalen dengan a{kerja_var}.",
+                        "Gunakan rumus dasar limit trigonometri: lim (u → 0) sin(u)/u = 1 dan "
+                        f"lim (u → 0) tan(u)/u = 1. Akibatnya, saat {kerja_var} → 0 setiap faktor "
+                        f"sin(k·{kerja_var}) atau tan(k·{kerja_var}) dapat diganti dengan k·{kerja_var}, "
+                        f"sedangkan faktor yang bernilai konstanta tak nol di {kerja_var} = 0 tetap "
+                        f"dipertahankan. Penggantian ini mengubah bentuk menjadi ({_teks_expr(n_ek)})/"
+                        f"({_teks_expr(d_ek)}) seperti pada rumus. Faktor {kerja_var} lalu saling "
+                        f"menyederhanakan sehingga diperoleh nilai {hasil_teks}. Langkah terakhir adalah "
+                        "menuliskan kesimpulan.",
                         rf"\lim_{{{sp.latex(kerja_var)} \to 0}} \frac{{{sp.latex(n_ek)}}}{{{sp.latex(d_ek)}}} "
                         rf"= {sp.latex(nilai_ek)}",
                     )
                 )
+                langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
                 return {
                     "berhasil": True,
                     "jenis": "Limit Hingga & Trigonometri",
@@ -487,15 +726,26 @@ def selesaikan_limit_trigonometri(
                         break
                     nilai_suku.append(ek[2])
                 if semua_valid and nilai_suku:
+                    nilai_gabung_latex = _format_jumlah_latex(nilai_suku)
+                    bagian_hasil = (
+                        nilai_gabung_latex
+                        if nilai_gabung_latex == hasil_latex
+                        else rf"{nilai_gabung_latex} = {hasil_latex}"
+                    )
                     langkah.append(
                         _buat_langkah(
                             "Pecah penjumlahan dan gunakan sifat dasar limit",
-                            "Pisahkan pecahan menjadi beberapa suku yang masing-masing terhingga, "
-                            "lalu terapkan sifat lim (u → 0) sin(u)/u = 1 dan tan(u)/u = 1.",
+                            "Pisahkan pecahan menjadi beberapa suku, lalu evaluasi setiap suku satu per satu. "
+                            "Setiap suku dapat dihitung dengan rumus dasar lim (u → 0) sin(u)/u = 1 dan "
+                            "tan(u)/u = 1 karena limit masing-masing suku terhingga, sehingga limit jumlah "
+                            "sama dengan jumlah limit suku-sukunya. Jumlahkan hasil tiap suku seperti pada "
+                            f"rumus untuk memperoleh {hasil_teks}. Langkah terakhir adalah menuliskan "
+                            "kesimpulan.",
                             rf"\lim_{{{sp.latex(kerja_var)} \to 0}} \left({_format_jumlah_latex(suku_list)}\right) "
-                            rf"= {_format_jumlah_latex(nilai_suku)} = {hasil_latex}",
+                            rf"= {bagian_hasil}",
                         )
                     )
+                    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
                     return {
                         "berhasil": True,
                         "jenis": "Limit Hingga & Trigonometri",
@@ -517,24 +767,32 @@ def selesaikan_limit_trigonometri(
                 langkah.append(
                     _buat_langkah(
                         "Sederhanakan dan evaluasi simbolik",
-                        "Lanjutkan penyederhanaan aljabar dan evaluasi simbolik untuk memperoleh nilai limit.",
+                        "Hasil turunan belum langsung memberikan nilai yang terdefinisi, sehingga ekspresi "
+                        "perlu disederhanakan lebih lanjut lalu dievaluasi secara simbolik. Dari proses ini "
+                        f"diperoleh nilai limit {hasil_teks}. Langkah terakhir adalah menuliskan kesimpulan.",
                         rf"{soal_latex} = {hasil_latex}",
                     )
                 )
+                langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
         else:
             langkah.append(
                 _buat_langkah(
                     "Sederhanakan dan evaluasi simbolik",
-                    "Setelah menyederhanakan ekspresi trigonometri menggunakan identitas yang sesuai, diperoleh hasil akhir:",
+                    "Tidak ada pola identitas atau ekuivalensi dasar yang cukup untuk mengevaluasi bentuk "
+                    "ini, sehingga ekspresi disederhanakan secara aljabar lalu dievaluasi secara simbolik. "
+                    f"Hasilnya adalah {hasil_teks}. Langkah terakhir adalah menuliskan kesimpulan.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             )
+            langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
     else:
         if isinstance(hasil_akhir, AccumBounds):
             langkah.append(
                 _buat_langkah(
                     "Analisis perilaku fungsi di sekitar titik pendekatan",
-                    f"Saat {var} mendekati {titik_latex}, nilai fungsi terus berosilasi tanpa menuju satu angka tetap, sehingga limit tidak ada.",
+                    f"Saat {var} mendekati {titik_teks}, nilai fungsi terus berosilasi tanpa menuju satu "
+                    "angka tetap. Karena tidak ada satu nilai yang didekati, limit tidak ada. Langkah "
+                    "terakhir adalah menuliskan kesimpulan.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             )
@@ -542,11 +800,14 @@ def selesaikan_limit_trigonometri(
             langkah.append(
                 _buat_langkah(
                     "Evaluasi perilaku limit",
-                    f"Substitusi langsung pada {var} = {titik_latex} tidak menghasilkan bentuk terdefinisi biasa (penyebut menuju 0). "
-                    "Analisis limit kiri dan kanan memberikan nilai:",
+                    f"Substitusi langsung pada {var} = {titik_teks} tidak menghasilkan bentuk terdefinisi "
+                    "biasa karena penyebut menuju 0. Pemeriksaan limit kiri dan limit kanan menunjukkan "
+                    f"kedua sisi menuju nilai yang sama, sehingga limitnya adalah {hasil_teks}. Langkah "
+                    "terakhir adalah menuliskan kesimpulan.",
                     rf"{soal_latex} = {hasil_latex}",
                 )
             )
+        langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
 
     return {
         "berhasil": True,
