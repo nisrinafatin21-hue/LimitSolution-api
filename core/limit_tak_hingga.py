@@ -1,5 +1,6 @@
 """Solver dan generator langkah penyelesaian untuk Limit Fungsi di Tak Hingga."""
 
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import sympy as sp
@@ -23,10 +24,40 @@ def _teks_expr(expr: sp.Expr) -> str:
     return sp.sstr(expr).replace("**", "^").replace("*", "·")
 
 
+def _ringkas_penjelasan(teks: str) -> str:
+    """Menghapus kalimat pengantar yang berulang agar penjelasan tetap ringkas."""
+    hasil = teks or ""
+    hasil = re.sub(
+        r",?\s*sehingga\s+langkah berikutnya adalah[^.]*\.",
+        ".",
+        hasil,
+        flags=re.IGNORECASE,
+    )
+    pola = (
+        r"\s*Langkah berikutnya adalah[^.]*\.",
+        r"\s*Langkah terakhir adalah[^.]*\.",
+        r"\s*Semua manipulasi dan substitusi pada langkah-langkah sebelumnya telah selesai\.",
+        r"\s*Setelah bentuk selisih akar sudah diubah dengan sekawan, bentuk limit sudah berupa satu pecahan yang lebih sederhana\.\s*",
+        r"\s*Sesuai aturan dasar limit(?: untuk [^,]+)?,\s*",
+        r"\s*Karena suatu bilangan dibagi oleh dirinya sendiri bernilai 1,\s*",
+    )
+    for p in pola:
+        hasil = re.sub(p, " ", hasil, flags=re.IGNORECASE)
+    hasil = re.sub(r"\s{2,}", " ", hasil).strip()
+    if hasil:
+        hasil = hasil[0].upper() + hasil[1:]
+    hasil = re.sub(
+        r"([.!?]\s+)([a-z])",
+        lambda m: m.group(1) + m.group(2).upper(),
+        hasil,
+    )
+    return hasil
+
+
 def _buat_langkah(judul: str, penjelasan: str, rumus_latex: str) -> Dict[str, str]:
     return {
         "judul": judul,
-        "penjelasan": penjelasan,
+        "penjelasan": _ringkas_penjelasan(penjelasan),
         "rumus_latex": rumus_latex,
     }
 
@@ -74,8 +105,7 @@ def _langkah_hasil_akhir(
 ) -> Dict[str, str]:
     return _buat_langkah(
         "Hasil akhir",
-        f"Semua manipulasi dan substitusi pada langkah-langkah sebelumnya telah selesai. "
-        f"Jadi, nilai limit fungsi tersebut adalah {hasil_teks}.",
+        f"Semua langkah selesai. Jadi, nilai limitnya adalah {hasil_teks}.",
         rf"\boxed{{{soal_latex} = {hasil_latex}}}",
     )
 
@@ -1323,6 +1353,174 @@ def _langkah_trig_osilasi(
     return langkah
 
 
+def _langkah_produk_akar_trig(
+    expr: sp.Expr,
+    var: sp.Symbol,
+    titik: sp.Expr,
+    hasil_akhir: sp.Expr,
+    hasil_latex: str,
+    soal_latex: str,
+    hasil_teks: str,
+) -> Optional[List[Dict[str, str]]]:
+    """Langkah ringkas untuk hasil kali faktor akar dan faktor trigonometri resiprokal."""
+    if titik is not -sp.oo or not _mengandung_akar(expr) or not _mengandung_trig(expr):
+        return None
+    if not isinstance(expr, sp.Mul):
+        return None
+
+    args = list(sp.Mul.make_args(expr))
+    calon_akar = [
+        f for f in args if isinstance(f, sp.Add) and _mengandung_akar(f)
+    ]
+    calon_trig = [
+        f for f in args if _mengandung_trig(f) and not _mengandung_akar(f)
+    ]
+    if len(calon_akar) != 1 or len(calon_trig) != 1:
+        return None
+
+    rad = calon_akar[0]
+    trig = calon_trig[0]
+    sisa = [f for f in args if f is not rad and f is not trig]
+    try:
+        rest = sp.simplify(sp.Mul(*sisa))
+        f2 = sp.simplify(trig * rest)
+        L1 = sp.limit(rad, var, titik)
+        L2 = sp.limit(f2, var, titik)
+    except Exception:
+        return None
+
+    if any(
+        not getattr(nilai, "is_finite", False) or nilai in (sp.nan, sp.zoo)
+        for nilai in (L1, L2)
+    ):
+        return None
+    try:
+        if sp.simplify(L1 * L2 - hasil_akhir) != 0:
+            return None
+    except Exception:
+        return None
+
+    t = sp.Symbol("t", positive=True)
+    try:
+        rsub = sp.expand(rad.subs(var, -t))
+        suku_rsub = list(sp.Add.make_args(rsub))
+        if len(suku_rsub) != 2:
+            return None
+        A = next((s for s in suku_rsub if _mengandung_akar(s)), None)
+        lin = next((s for s in suku_rsub if not _mengandung_akar(s)), None)
+        if A is None or lin is None or not isinstance(A, sp.Pow) or A.exp != sp.Rational(1, 2):
+            return None
+        if sp.simplify(lin + t) != 0:
+            return None
+        radicand = A.base
+        num = sp.simplify(A**2 - lin**2)
+        num_t = sp.simplify(num / t)
+        den_t = sp.sqrt(sp.expand(radicand / t**2)) + 1
+        L1_num = sp.limit(num_t, t, sp.oo)
+        L1_den = sp.limit(den_t, t, sp.oo)
+    except Exception:
+        return None
+    if not getattr(L1_num, "is_finite", False) or not getattr(L1_den, "is_finite", False):
+        return None
+    if L1_den == 0 or sp.simplify(L1_num / L1_den - L1) != 0:
+        return None
+
+    u = sp.Symbol("u", real=True)
+    try:
+        f2u = sp.simplify(f2.subs(var, 1 / u))
+        if f2u.has(var) or not f2u.has(u):
+            return None
+        try:
+            L2_baru = sp.limit(f2u, u, 0, dir="-")
+        except Exception:
+            L2_baru = sp.limit(f2u, u, 0)
+    except Exception:
+        return None
+    if sp.simplify(L2_baru - L2) != 0:
+        return None
+
+    try:
+        q = sp.simplify(1 / rest)
+        f2_pretty = rf"\frac{{{sp.latex(trig)}}}{{{sp.latex(q)}}}"
+    except Exception:
+        f2_pretty = sp.latex(f2)
+
+    frac_num, frac_den = sp.fraction(sp.together(f2u))
+    arg_trig = frac_num.args[0] if getattr(frac_num, "func", None) is sp.sin else None
+    faktor = None
+    if arg_trig is not None and frac_den.has(u):
+        try:
+            a = sp.simplify(arg_trig / u)
+            b = sp.simplify(frac_den / u)
+            if a.is_number and b.is_number and b != 0:
+                faktor = sp.simplify(a / b)
+        except Exception:
+            faktor = None
+
+    langkah: List[Dict[str, str]] = [
+        _buat_langkah(
+            "Pisahkan menjadi dua bagian",
+            "Limit ini merupakan hasil kali dua faktor yang limitnya ada. Tulis sebagai L = L₁ · L₂, lalu hitung masing-masing bagian.",
+            r"L = L_1 \cdot L_2",
+        ),
+        _buat_langkah(
+            "Substitusi x = -t",
+            "Karena x → −∞, ambil x = -t sehingga t → ∞. Fungsi kosinus genap, jadi cos(1/x) = cos(1/t).",
+            rf"L_1 = \lim_{{t \to \infty}} \left( {sp.latex(A)} - t \right)",
+        ),
+        _buat_langkah(
+            "Kalikan dengan bentuk sekawan",
+            "Kalikan pembilang dan penyebut dengan akar yang sama ditambah t, lalu gunakan (A − t)(A + t) = A² − t².",
+            rf"L_1 = \lim_{{t \to \infty}} \frac{{\left({sp.latex(radicand)}\right) - t^2}}{{{sp.latex(A)} + t}}"
+            rf" = \lim_{{t \to \infty}} \frac{{{sp.latex(num)}}}{{{sp.latex(A)} + t}}",
+        ),
+        _buat_langkah(
+            "Bagi pembilang dan penyebut dengan t",
+            "Bagi setiap suku dengan t; di dalam akar, t² dikeluarkan sebagai faktor. Suku yang memuat 1/t dan 1/t² akan menuju 0.",
+            rf"L_1 = \lim_{{t \to \infty}} \frac{{{sp.latex(num_t)}}}{{{sp.latex(den_t)}}}",
+        ),
+        _buat_langkah(
+            "Substitusi t → ∞",
+            "Saat t → ∞, nilai 1/t → 0 dan cos(1/t) → 1, sehingga limit bagian pertama dapat dihitung.",
+            rf"L_1 = \lim_{{t \to \infty}} \frac{{{sp.latex(num_t)}}}{{{sp.latex(den_t)}}}"
+            rf" = \frac{{{sp.latex(L1_num)}}}{{{sp.latex(L1_den)}}} = {sp.latex(L1)}",
+        ),
+        _buat_langkah(
+            "Substitusi u = 1/x",
+            "Ambil u = 1/x. Saat x → −∞, u → 0⁻, sehingga limit bagian kedua menjadi limit trigonometri di sekitar nol.",
+            rf"L_2 = \lim_{{x \to -\infty}} {f2_pretty} = \lim_{{u \to 0^-}} {sp.latex(f2u)}",
+        ),
+    ]
+
+    if faktor is not None:
+        langkah.append(
+            _buat_langkah(
+                "Gunakan limit trigonometri dasar",
+                "Gunakan sin(au)/(au) → 1. Bentuk sin(4u)/(2u) diubah menjadi sin(4u)/(4u) dikali faktor konstanta.",
+                rf"L_2 = \lim_{{u \to 0^-}} \frac{{{sp.latex(frac_num)}}}{{{sp.latex(arg_trig)}}}"
+                rf" \cdot {sp.latex(faktor)} = 1 \cdot {sp.latex(faktor)} = {sp.latex(L2)}",
+            )
+        )
+    else:
+        langkah.append(
+            _buat_langkah(
+                "Substitusi u → 0⁻",
+                "Substitusi u = 0⁻ ke bentuk trigonometri yang sudah disederhanakan.",
+                rf"L_2 = \lim_{{u \to 0^-}} {sp.latex(f2u)} = {sp.latex(L2)}",
+            )
+        )
+
+    langkah.append(
+        _buat_langkah(
+            "Gabungkan hasil",
+            "Kalikan kedua nilai limit yang sudah diperoleh.",
+            rf"L = L_1 \cdot L_2 = ({sp.latex(L1)}) \cdot ({sp.latex(L2)}) = {sp.latex(sp.simplify(L1 * L2))}",
+        )
+    )
+    langkah.append(_langkah_hasil_akhir(soal_latex, hasil_latex, hasil_teks))
+    return langkah
+
+
 def selesaikan_limit_tak_hingga(
     ekspresi_str: str,
     titik_str: str = "oo",
@@ -1434,6 +1632,27 @@ def selesaikan_limit_tak_hingga(
             "hasil_latex": hasil_latex,
             "hasil_teks": hasil_teks,
             "langkah": langkah_kompleks,
+            "error": None,
+        }
+
+    # 2b. Hasil kali faktor akar dan faktor trigonometri resiprokal
+    langkah_produk = _langkah_produk_akar_trig(
+        expr,
+        var,
+        titik,
+        hasil_akhir,
+        hasil_latex,
+        soal_latex,
+        hasil_teks,
+    )
+    if langkah_produk:
+        return {
+            "berhasil": True,
+            "jenis": "Limit Tak Hingga",
+            "soal_latex": soal_latex,
+            "hasil_latex": hasil_latex,
+            "hasil_teks": hasil_teks,
+            "langkah": langkah_produk,
             "error": None,
         }
 

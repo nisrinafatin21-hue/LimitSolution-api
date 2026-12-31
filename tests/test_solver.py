@@ -314,6 +314,32 @@ class TestKasusKhusus(unittest.TestCase):
         )
         self.assertIn("Substitusi nilai tak hingga", judul)
 
+    def test_langkah_produk_akar_trig_ringkas(self) -> None:
+        hasil = selesaikan_limit_tak_hingga(
+            "(sqrt(x^2+6*x*cos(1/x)+5)+x)*(sin(4/x)/(2/x))",
+            titik_str="-oo",
+            variabel_str="x",
+        )
+        self.assertTrue(hasil["berhasil"], hasil["error"])
+        self.assertTrue(_samakan_hasil(hasil["hasil_teks"], "-6"))
+        judul = [langkah["judul"] for langkah in hasil["langkah"]]
+        self.assertIn("Pisahkan menjadi dua bagian", judul)
+        self.assertIn("Substitusi x = -t", judul)
+        self.assertIn("Kalikan dengan bentuk sekawan", judul)
+        self.assertIn("Bagi pembilang dan penyebut dengan t", judul)
+        self.assertIn("Substitusi u = 1/x", judul)
+        self.assertIn("Gunakan limit trigonometri dasar", judul)
+        self.assertTrue(all(judul.count(j) == 1 for j in set(judul)))
+        self.assertEqual(judul[-1], "Hasil akhir")
+        for langkah in hasil["langkah"]:
+            self.assertNotIn("\\", langkah["penjelasan"])
+            self.assertNotIn("Langkah berikutnya", langkah["penjelasan"])
+            self.assertLessEqual(len(langkah["penjelasan"]), 220)
+        rumus = " ".join(langkah["rumus_latex"] for langkah in hasil["langkah"])
+        self.assertIn(r"-6", rumus)
+        self.assertIn(r"= -3", rumus)
+        self.assertIn(r"= 2", rumus)
+
     def test_langkah_limit_tak_hingga_trigonometri_terbatas(self) -> None:
         kasus = [
             ("sin(x)/x", "0"),
